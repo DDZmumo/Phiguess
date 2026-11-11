@@ -4,7 +4,7 @@ export function parseAliasMap(raw:string):Record<string,string[]>{
  // Failsafe preserves numeric nicknames such as the literal alias "7".
  const parsed=YAML.parse(raw,{schema:'failsafe'}) as unknown;
  if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Invalid alias map');
- const result:Record<string,string[]>={};
+ const result:Record<string,string[]>=Object.create(null);
  for(const [key,value] of Object.entries(parsed)){
   if(!Array.isArray(value)||value.some(alias=>typeof alias!=='string'))throw new Error(`Invalid aliases for ${key}`);
   result[key]=value as string[];

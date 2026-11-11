@@ -35,6 +35,9 @@ jobs:
       - name: Reject private song media in Git
         run: node tools/check-private-media.mjs --history
 
+      - name: Reject deployment-only filing data
+        run: node tools/check-deployment-private.mjs
+
       - name: Build server and web
         run: npm run build
 

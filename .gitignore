@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .env
+.env.*.local
 storage/*
 !storage/corpus/
 storage/corpus/*
@@ -37,3 +38,4 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .venv/
+.codex-remote-attachments/

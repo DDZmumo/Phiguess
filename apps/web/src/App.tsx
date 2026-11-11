@@ -1,4 +1,5 @@
 import {installMenuMusic,setMenuMusicActive} from './menu-music';
+import {IcpLink} from './IcpLink';
 import {APP_VERSION_LABEL} from '../../../packages/contracts/src';
 import {installSoundLifecycle,playSound} from './sound';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState,type CSSProperties } from 'react';
@@ -33,6 +34,7 @@ function Title() {
     <div className="title-dust" aria-hidden="true">{Array.from({length:24},(_,i)=><i key={i} style={{left:`${48+(i*19)%49}%`,top:`${(i*31)%100}%`,animationDelay:`${-i*.67}s`}}/>)}</div>
     <button className="title-hitbox" onClick={enter} aria-label="点击屏幕开始"/>
     <div className="title-enter" aria-hidden="true"><small>Version : {APP_VERSION_LABEL}</small><strong>Phiguess</strong><span>点击屏幕开始</span></div>
+    <IcpLink className="title-icp" backdrop/>
   </div>;
 }
 

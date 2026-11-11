@@ -1,0 +1,6 @@
+.icp-link{display:inline-flex;align-items:center;min-height:32px;flex-shrink:0;font:14px Interface,'Microsoft YaHei',sans-serif;letter-spacing:1px;text-decoration:none;white-space:nowrap;color:inherit}
+.icp-link:focus-visible{outline:2px solid #9af5f4;outline-offset:4px}
+.title-icp-blur{position:absolute;z-index:1;left:0;bottom:0;width:min(48%,520px);height:240px;pointer-events:none;background:linear-gradient(35deg,#060b12e6,#060b1280 48%,#060b1200 80%);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);-webkit-mask-image:radial-gradient(ellipse at left bottom,#000 18%,transparent 75%);mask-image:radial-gradient(ellipse at left bottom,#000 18%,transparent 75%)}
+.title-icp{position:absolute;z-index:4;left:38px;bottom:20px;color:#babec4;text-shadow:0 1px 4px #0009}
+@media(max-aspect-ratio:1/1){.hub-bottom-line .icp-link{font-size:20px}}
+@media(hover:hover) and (pointer:fine){.icp-link:hover{color:#d6e1ee;text-decoration:underline}}

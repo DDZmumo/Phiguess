@@ -57,7 +57,28 @@ export function AliasLibrary({active,pageSelected}:{active:boolean;pageSelected:
  const [layout,setLayout]=useState({scale:1,width:1920,x:0,y:0});
  const trigger=useRef<HTMLElement|null>(null),returnToFile=useRef(false),isActive=useRef(active);isActive.current=active;
  const motion=usePanelMotion(active,reduce);
- useEffect(()=>{let alive=true;void api<Catalog>('library').then((data:Catalog)=>{if(!alive)return;setCatalog(data);const first=data.songs[0];setSelected(first?.id??null);setDisplayed(first??null);setOpened(Boolean(first));}).catch(()=>{if(alive)setError('档案暂未读取完成。');});return()=>{alive=false;clearTimeout(closeTimer.current);clearTimeout(copyTimer.current);};},[]);
+ const latestCatalog=useRef<Catalog|null>(null),displayedId=useRef<string|null>(null);displayedId.current=displayed?.id??null;
+ useEffect(()=>{
+  if(!pageSelected)return;
+  let alive=true,pending=false,request:AbortController|undefined;
+  const refresh=async()=>{
+   if(pending||document.hidden)return;
+   pending=true;const controller=new AbortController();request=controller;
+   const timeout=window.setTimeout(()=>controller.abort(),10_000);
+   try{
+    const data=await api<Catalog>('library','GET',undefined,controller.signal);
+    if(!alive||JSON.stringify(data)===JSON.stringify(latestCatalog.current))return;
+    const firstLoad=!latestCatalog.current;latestCatalog.current=data;setCatalog(data);setError('');
+    if(firstLoad){const first=data.songs[0];setSelected(first?.id??null);setDisplayed(first??null);setOpened(Boolean(first));}
+    else if(displayedId.current){const song=data.songs.find(song=>song.id===displayedId.current);if(song)setDisplayed(song);}
+   }catch{if(alive&&!latestCatalog.current)setError('档案暂未读取完成。');}
+   finally{window.clearTimeout(timeout);pending=false;}
+  };
+  void refresh();const timer=window.setInterval(()=>void refresh(),30_000),wake=()=>void refresh();
+  window.addEventListener('focus',wake);document.addEventListener('visibilitychange',wake);
+  return()=>{alive=false;request?.abort();window.clearInterval(timer);window.removeEventListener('focus',wake);document.removeEventListener('visibilitychange',wake);};
+ },[pageSelected]);
+ useEffect(()=>()=>{clearTimeout(closeTimer.current);clearTimeout(copyTimer.current);},[]);
  useEffect(()=>{if(active)setEntered(true);},[active]);
  useLayoutEffect(()=>{const el=viewport.current;if(!el)return;const measure=()=>{const w=el.clientWidth,h=el.clientHeight,s=Math.min(w/1920,h/1080);setLayout({scale:s,width:w/s,x:0,y:(h-1080*s)/2});};const observer=new ResizeObserver(measure);observer.observe(el);measure();window.addEventListener('resize',measure);return()=>{observer.disconnect();window.removeEventListener('resize',measure);};},[]);
  useWindow(folder,entered,reduce||!pageSelected);useWindow(detail,entered&&opened,reduce||!pageSelected);

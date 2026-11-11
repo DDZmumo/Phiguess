@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for Phiguess alias updates every fifteen minutes
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*-*-* *:00,15,30,45:00
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

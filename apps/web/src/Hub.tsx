@@ -1,4 +1,5 @@
 import {playSound} from './sound';
+import {IcpLink} from './IcpLink';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, Check, LogOut, Settings, X } from 'lucide-react';
 import { type RoomView } from '../../../packages/contracts/src';
@@ -367,7 +368,7 @@ export function Hub({route='/account'}:{route?:string}) {
     <div className="hub-bottom-line"><div className="hub-footer-actions" data-expanded={footerExpanded} onClickCapture={()=>{if(footerExpanded)setFooterActivity(n=>n+1);}}>
       <a className="hub-footer-home" href="#/" aria-label={footerExpanded?'返回开屏页':'Phiguess'} aria-expanded={footerExpanded} aria-controls="hub-github-link" onClick={event=>{event.preventDefault();if(launchLocked.current)return;if(!footerExpanded)setFooterExpanded(true);else returnTitle();}}><span aria-hidden="true">Phiguess</span><span aria-hidden="true">返回开屏页</span></a>
       <a id="hub-github-link" className="hub-footer-github" href="https://github.com/DDZmumo/Phiguess" target="_blank" rel="noopener noreferrer" tabIndex={footerExpanded?0:-1} aria-hidden={!footerExpanded}>前往 Github</a>
-    </div></div>
+    </div><IcpLink/></div>
     <div ref={launchShade} className="hub-launch-shade" aria-hidden="true"/>
     <div ref={roomFade.shade} className="room-navigation-shade" data-active={roomFade.active} aria-hidden="true"/>
   </section>;

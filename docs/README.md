@@ -6,6 +6,7 @@
 
 - [项目 README](../README.md)：本地预览、账号、玩法、交互教程和验证命令。
 - [Linux 与 NAT 部署](DEPLOYMENT.md)：生产部署、端口映射、HTTPS、备份与恢复。
+- [自动更新别名库](AUTOMATIC-ALIASES.md)：在线同步、对局快照、定时任务和部署专用备案号。
 
 ## 开发资料
 

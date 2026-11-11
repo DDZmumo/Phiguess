@@ -55,7 +55,7 @@ npm ci --omit=dev
 
 原生生产部署可将本地 `npm run build` 生成的后端 `dist/` 和前端 `apps/web/dist/` 一并上传。这样服务器安装生产依赖即可，不需要安装用于本机测试的 PostgreSQL 二进制开发依赖；不要上传 Windows 的 `node_modules`。
 
-后端必须上传完整 `dist/`，包括 `dist/data/providers/` 中运行时需要的 JSON。0.4.0 的曲绘不在 Git 中：构建前单独准备 `apps/web/public/library/`、教学和主页背景资源，保留服务器的 `storage/assets/`、头像、源图与配置。发布应用后执行 `node --env-file=.env dist/tools/sync-aliases.js --offline` 应用随版本固定的别名快照，并检查 `/api/library` 的歌曲数、日期和预览图片。
+后端必须上传完整 `dist/`，包括 `dist/data/providers/` 中运行时需要的 JSON。0.4.0 的曲绘不在 Git 中：构建前单独准备 `apps/web/public/library/`、教学和主页背景资源，保留服务器的 `storage/assets/`、头像、源图与配置。首次离线初始化可执行 `node --env-file=.env dist/tools/sync-aliases.js --offline`。启用[自动更新别名库](AUTOMATIC-ALIASES.md)后，发布应用时不要用旧的离线快照覆盖已更新的数据；检查 `/api/library` 的歌曲数、日期和预览图片即可。
 
 从含有曲绘历史的旧版本迁移到清理后的 Git 历史前，备份代码、数据库和私有资源。历史改写不应删除磁盘上的资源；切换源码时使用保留工作文件的方式，再更新新版本受跟踪的文件，避免用 `reset --hard` 或 `clean` 清除旧版曲绘。资源备份应独立于 Git。
 
