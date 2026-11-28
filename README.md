@@ -1,12 +1,12 @@
 # Phiguess
 
-当前版本：**0.4.0 Preview**（包版本 `0.4.0-preview`）。更改详情见 [更新记录](docs/CHANGELOG.md)。
+当前版本为 **1.0.1**。详见[更新记录](docs/CHANGELOG.md)。
 
 资料卡“新手教程”左侧提供“跳过难度选择过场”开关，默认关闭并保存到当前浏览器。开启后，日常单人游戏点击“确认并开始”会以其他界面相同的淡黑时长进入题目加载界面；新手教程按原流程播放。
 
 Phiguess 是一个参考 Phigros 界面与动效的曲绘猜歌网页游戏。玩家根据不同抽象程度的曲绘，在限定时间内输入歌名或别名，完成单人挑战或无尽挑战。
 
-仓库包含前端、后端、素材导入工具、数据库迁移、部署配置及 339 首歌曲、351 组曲绘的元数据。歌曲曲绘和衍生图片通过外部资源包单独准备，不进入 Git；应用图标保留。HD／IN／AT 从 EZ 实时生成。克隆后可启动合成演示预览，准备本地资源后使用真实曲库，详见 [素材说明](docs/ASSETS.md)。
+仓库包含前端、后端、素材导入工具、数据库迁移、部署配置及 341 首歌曲、353 组曲绘的元数据。歌曲曲绘和衍生图片通过外部资源包单独准备，Git 保留元数据、导入清单和应用图标。HD／IN／AT 从 EZ 实时生成。克隆后可启动合成演示预览，准备本地资源后使用真实曲库。见[素材说明](docs/ASSETS.md)。
 
 当前支持游客、玩家名／密码登录、排行榜、别名库、设置、多人房间与最终结算。多人入口在开发和生产构建中默认启用；如需关闭，可在构建时设置 `VITE_MULTIPLAYER_ENABLED=false`。项目持续开发中。
 
@@ -197,9 +197,9 @@ npm.cmd run dev
 仓库跟踪游戏所需的曲库源文件，运行图片由导入工具生成：
 
 ```text
-storage/corpus/catalog.json       351 组曲绘与 339 首歌曲的对应关系
-storage/corpus/prepared/          351 组仅引用 Raw/EZ 的导入清单
-storage/corpus/source/            351 张 EZ、351 张 Raw
+storage/corpus/catalog.json       353 组曲绘与 341 首歌曲的对应关系
+storage/corpus/prepared/          353 组仅引用 Raw/EZ 的导入清单
+storage/corpus/source/            353 张 EZ、353 张 Raw
 storage/generated/                按题实时生成的可回收 SVG 缓存
 storage/assets/                   本机生成的鉴权运行图片（不跟踪）
 ```

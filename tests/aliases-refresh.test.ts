@@ -22,7 +22,8 @@ test('automatic aliases publish without restarting or changing existing games',{
  process.env.GENERATED_ASSET_DIR=resolve(root,'generated');await mkdir(root,{recursive:true});await writeFile(overrides,'{}');
  const db=new Db(),song=randomUUID(),other=randomUUID(),metadata=[{songId:song,providerId:'provider',title:'Alias fixture'}],options={stateRoot,localOverridesPath:overrides};
  const old:AliasSnapshot={raw:'provider:\n  - old answer\n',commit:'1'.repeat(40),sourceUpdatedAt:'2026-11-10T00:00:00Z'};
- const latest:AliasSnapshot={raw:'provider:\n  - new answer\n',commit:'2'.repeat(40),sourceUpdatedAt:'2026-11-11T00:00:00Z'};
+ const latest:AliasSnapshot={raw:'provider:\n  - new answer\n  - 时光机\n  - 銀河\n',commit:'2'.repeat(40),sourceUpdatedAt:'2026-11-11T00:00:00Z'};
+ const latestAliases=['new answer','时光机','銀河','時光機','银河'];
  const aliases=async()=> (await db.query('SELECT aliases FROM songs WHERE id=$1',[song])).rows[0]!.aliases;
  const state=()=>readFile(resolve(stateRoot,'aliases-state.json'),'utf8');
  const upstream=(raw:string,date=latest.sourceUpdatedAt,validChecksum=true)=>async(input:Parameters<typeof fetch>[0])=>{
@@ -37,7 +38,7 @@ test('automatic aliases publish without restarting or changing existing games',{
   for(const difficulty of ['hd','in'])await db.query('INSERT INTO artworks(id,song_id,version,difficulty,storage_key,mime,bytes) VALUES($1,$2,$3,$4,$5,$6,1)',[randomUUID(),song,'alias-fixture',difficulty,randomUUID()+'.svg','image/svg+xml']);
   await t.test('old solo games, infinite room cycles and new games use their own alias snapshots',async()=>{
    await applyAliasSnapshot(db,old,metadata,options);
-   const auth=new AuthService(db),games=new GamesService(db,new CatalogService(db),new Events()),library=new LibraryService(db),realNow=Date.now;
+   const auth=new AuthService(db),catalog=new CatalogService(db),games=new GamesService(db,catalog,new Events()),library=new LibraryService(db),realNow=Date.now;
    let clock=realNow();Date.now=()=>clock;
    try{
     const users=await Promise.all(Array.from({length:6},(_,i)=>auth.createGuest('Alias player '+i)));
@@ -47,18 +48,19 @@ test('automatic aliases publish without restarting or changing existing games',{
     const freshSolo=await games.createSolo(users[3]!.user,soloOptions),freshRoom=await games.createRoom([users[4]!.user,users[5]!.user],roomOptions);
     clock=Math.max(solo.startsAt,room.startsAt,freshSolo.startsAt,freshRoom.startsAt)+1;
     const guess=(id:string,user:number,round:number,answer:string)=>games.guess(id,users[user]!.user.id,{round,answer,requestId:randomUUID()});
-    assert.equal((await guess(solo.id,0,0,'new answer')).correct,false);
+    assert.equal((await guess(solo.id,0,0,'時光機')).correct,false);
     assert.equal((await guess(solo.id,0,0,'old answer')).correct,true);
     assert.equal((await guess(freshSolo.id,3,0,'old answer')).correct,false);
-    assert.equal((await guess(freshSolo.id,3,0,'new answer')).correct,true);
+    assert.equal((await guess(freshSolo.id,3,0,'時光機')).correct,true);
     assert.equal((await guess(room.id,1,0,'new answer')).correct,false);
     assert.equal((await guess(room.id,1,0,'old answer')).correct,true);
     clock+=4000;const next=await games.snapshot(room.id,users[1]!.user.id);assert.equal(next.round,1);clock=Math.max(clock,next.startsAt+1);
-    assert.equal((await guess(room.id,1,1,'new answer')).correct,false);
+    assert.equal((await guess(room.id,1,1,'時光機')).correct,false);
     assert.equal((await guess(room.id,1,1,'old answer')).correct,true);
     assert.equal((await guess(freshRoom.id,4,0,'old answer')).correct,false);
-    assert.equal((await guess(freshRoom.id,4,0,'new answer')).correct,true);
-    const current=await library.catalog();assert.deepEqual(current.songs.find(s=>s.id===song)?.aliases,['new answer']);assert.equal(current.updatedAt,latest.sourceUpdatedAt.replace('Z','.000Z'));
+    assert.equal((await guess(freshRoom.id,4,0,'银河')).correct,true);
+    for(const query of ['時光','银河'])assert.deepEqual((await catalog.search(query)).map(row=>row.id),[song]);
+    const current=await library.catalog();assert.deepEqual(current.songs.find(s=>s.id===song)?.aliases,latestAliases);assert.equal(current.updatedAt,latest.sourceUpdatedAt.replace('Z','.000Z'));
    }finally{Date.now=realNow;await games.onModuleDestroy();}
   });
   await t.test('dry runs do not publish and identical revisions do not rewrite state',async()=>{
@@ -93,7 +95,7 @@ test('automatic aliases publish without restarting or changing existing games',{
    await assert.rejects(refreshAliases(db,{...online,fetcher:upstream(latest.raw,'2026-11-09T00:00:00Z')}),/older/);
    await assert.rejects(refreshAliases(db,{...online,baselineRaw:'provider:\n  - old\nextra1:\n  - x\nextra2:\n  - y\n',fetcher:upstream(latest.raw)}),/shrank/);
    assert.deepEqual(await aliases(),['Alias fixture','old answer']);assert.equal(await state(),before);
-   const result=await refreshAliases(db,{...online,fetcher:upstream(latest.raw)});assert.equal(result.commit,latest.commit);assert.deepEqual(await aliases(),['Alias fixture','new answer']);
+   const result=await refreshAliases(db,{...online,fetcher:upstream(latest.raw)});assert.equal(result.commit,latest.commit);assert.deepEqual(await aliases(),['Alias fixture',...latestAliases]);
   });
  }finally{
   await db.close();process.env.DATABASE_URL=oldUrl;process.env.GENERATED_ASSET_DIR=oldGenerated;

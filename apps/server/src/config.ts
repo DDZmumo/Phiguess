@@ -7,6 +7,7 @@ export function configuration() {
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     DATABASE_URL: z.string().url(),
     PUBLIC_ORIGIN: z.string().url().default('http://localhost:3000'),
+    ADDITIONAL_ORIGINS: z.string().default('').transform(value=>value.split(',').map(origin=>origin.trim()).filter(Boolean)).pipe(z.array(z.string().url().refine(origin=>new URL(origin).origin===origin,'Expected an origin without a path'))),
     ASSET_DIR: z.string().default('./storage/assets'),
     AVATAR_DIR: z.string().default('./storage/avatars'),
     GENERATED_ASSET_DIR: z.string().default('./storage/generated'),

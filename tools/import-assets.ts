@@ -7,6 +7,7 @@ import { UUID } from '../packages/contracts/src';
 import { configuration } from '../apps/server/src/config';
 import { Db } from '../apps/server/src/db';
 import {RELEASE_VERSIONS} from '../apps/server/src/version-hints';
+import {expandChineseAliases} from './alias-data';
 
 export const Manifest=z.object({
   songId:UUID,title:z.string().trim().min(1).max(200),aliases:z.array(z.string().trim().min(1).max(200)).max(200).default([]),
@@ -26,6 +27,7 @@ export const Manifest=z.object({
 
 export async function importAssets(db: Db, manifestPath: string) {
   const manifest=Manifest.parse(JSON.parse(await readFile(manifestPath,'utf8')));
+  const aliases=expandChineseAliases(manifest.title,manifest.aliases);
   const directory=configuration().ASSET_DIR;
   const prepared: { id:string; difficulty:string; mime:string; data:Buffer; key:string|null; preview?:Buffer; previewKey?:string }[]=[];
   const ezSource=resolve(dirname(manifestPath),manifest.assets.ez);
@@ -55,7 +57,7 @@ export async function importAssets(db: Db, manifestPath: string) {
   await db.transaction(async sql=>{
     await sql.query('SELECT pg_advisory_xact_lock(71830422)');
     if ((await sql.query('SELECT id FROM artworks WHERE song_id=$1 AND version=$2 AND variant=$3',[manifest.songId,manifest.version,manifest.variant])).rows.length) throw new Error('Version already published; use a new version');
-    await sql.query('INSERT INTO songs(id,title,aliases) VALUES($1,$2,$3) ON CONFLICT(id) DO UPDATE SET title=excluded.title,aliases=excluded.aliases',[manifest.songId,manifest.title,JSON.stringify(manifest.aliases)]);
+    await sql.query('INSERT INTO songs(id,title,aliases) VALUES($1,$2,$3) ON CONFLICT(id) DO UPDATE SET title=excluded.title,aliases=excluded.aliases',[manifest.songId,manifest.title,JSON.stringify(aliases)]);
     if (manifest.hints) await sql.query('UPDATE songs SET hints=$2 WHERE id=$1',[manifest.songId,JSON.stringify(manifest.hints)]);
     await sql.query('UPDATE songs SET chapter=COALESCE($2,chapter),chapter_name=COALESCE($3,chapter_name),composer=COALESCE($4,composer) WHERE id=$1',[manifest.songId,manifest.chapter??null,manifest.chapterName??null,manifest.composer??null]);
     await sql.query('UPDATE artworks SET active=false WHERE song_id=$1 AND variant=$2',[manifest.songId,manifest.variant]);

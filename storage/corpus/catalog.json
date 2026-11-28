@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sourceHash": "f828e97a14a96b6fb5af34adc08b8c47843c88581f01265df1fb2c9c20a9ad76",
+  "sourceHash": "7046ea22fe228eee13fa6e662acf342ebbccde535d63985efcd4caa7bc1366d8",
   "groups": [
     {
       "key": "01 冰封世界/Credits",
@@ -5607,7 +5607,7 @@
       "songId": "ee703e8a-b514-544f-8377-3acbfbbd837f",
       "variant": "default",
       "assetVersion": "ez-clean-8dbb030e33608e42",
-      "chapter": "Single-单曲 精选集",
+      "chapter": "Chapter EX-vivid/stasis 精选集",
       "contentKind": "non-main",
       "introducedVersion": "3.10.2",
       "removed": false,
@@ -10444,7 +10444,7 @@
       "songId": "13780fbc-3c95-5527-88c7-f52b97ee9702",
       "variant": "default",
       "assetVersion": "ez-clean-713a9e5e6d5a1931",
-      "chapter": "Single-单曲 精选集",
+      "chapter": "Chapter EX-vivid/stasis 精选集",
       "contentKind": "non-main",
       "introducedVersion": "3.10.2",
       "removed": false,
@@ -12645,6 +12645,68 @@
         "rawSha256": "0fb4bc6f18f43feb2469ce5c244a99257ad5d8546eb7748745c8f5699c182947",
         "ezSha256": "194f06cdfcc6daa0a9d877153a3d316f1fd57a110e64e5119ced00822082fd8f",
         "ezMethod": "edited"
+      }
+    },
+    {
+      "key": "non-main/OMG.DopamnevszEnsEn",
+      "sourceTitle": "OMG",
+      "providerId": "OMG.DopamnevszEnsEn",
+      "title": "OMG",
+      "songId": "d286fb8f-da30-5f93-8f29-33aeb90a1c53",
+      "variant": "default",
+      "assetVersion": "ez-clean-4ba0473e65401950",
+      "chapter": "Chapter EX-TAKUMI³ 精选集",
+      "contentKind": "non-main",
+      "introducedVersion": "4.1.0",
+      "removed": false,
+      "composer": "Dopam!ne vs zEnsEn",
+      "illustrator": "古テ壱",
+      "aliases": [
+        "OMG"
+      ],
+      "original": "Raw/Non-main/Chapter EX-TAKUMI³ 精选集/OMG.DopamnevszEnsEn.3c1bc3a6.webp",
+      "assets": {
+        "ez": "Non-main/Chapter EX-TAKUMI³ 精选集/EZ/OMG.DopamnevszEnsEn.4ba0473e.webp"
+      },
+      "provenance": {
+        "sourceUrl": "https://r2.phibot.dev/original_ill/ill/OMG.DopamnevszEnsEn.png?v=4dcf42b43b72",
+        "rawPngSha256": "2df749b09950de279729274af2290e74ff7803711f26161891d69a0c412a7749",
+        "rawSha256": "3c1bc3a6fe59c692bd15c01e03e22f1fa439eeccaf418c95e380eb4360b9a7c4",
+        "ezSha256": "4ba0473e65401950a2a65d44b6934002bb438cb12bb1647ac5bd56bb3ca00fd8",
+        "ezPngSha256": "3c16109f482d1363c6dccb24a0bb9f87010d87c6755e7bee5a35fdf3aaa57714",
+        "ezMethod": "edited",
+        "metadataCommit": "f1f9c7c2fd2fd14c8b498dfdee0d3bfcaded5cc3"
+      }
+    },
+    {
+      "key": "non-main/STARGAZERS.proxime",
+      "sourceTitle": "STARGAZERS",
+      "providerId": "STARGAZERS.proxime",
+      "title": "STARGAZERS",
+      "songId": "fbc84faf-5b10-58c8-9f44-dcb267deeb91",
+      "variant": "default",
+      "assetVersion": "ez-clean-00f7080427596edb",
+      "chapter": "Chapter EX-vivid/stasis 精选集",
+      "contentKind": "non-main",
+      "introducedVersion": "4.1.0",
+      "removed": false,
+      "composer": "proxime()",
+      "illustrator": "57_dayo [edited by Stelli]",
+      "aliases": [
+        "STARGAZERS"
+      ],
+      "original": "Raw/Non-main/Chapter EX-vivid-stasis 精选集/STARGAZERS.proxime.1bf03f15.webp",
+      "assets": {
+        "ez": "Non-main/Chapter EX-vivid-stasis 精选集/EZ/STARGAZERS.proxime.00f70804.webp"
+      },
+      "provenance": {
+        "sourceUrl": "https://r2.phibot.dev/original_ill/ill/STARGAZERS.proxime.png?v=627580071488",
+        "rawPngSha256": "aa8ab20b84911070dccba5f141046e3d407e358965f2f8ece79825acdd7b2e39",
+        "rawSha256": "1bf03f15694bdd15d3db97e2762abd7a198ae5e9c51aaec227deee450955a83e",
+        "ezSha256": "00f7080427596edbafd0bf00fb60af5a5c295a68b6678d5e5ef9a557dc4fbd2b",
+        "ezPngSha256": "6ea894ecb83df038f65ceaa6d4e1dbd5c3e9b7455b8a206816c4c8d76fc7d56f",
+        "ezMethod": "edited",
+        "metadataCommit": "f1f9c7c2fd2fd14c8b498dfdee0d3bfcaded5cc3"
       }
     }
   ]

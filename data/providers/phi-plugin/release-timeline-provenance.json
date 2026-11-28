@@ -13,5 +13,14 @@
     "repository": "https://github.com/Catrong/phi-plugin",
     "commit": "0f73cbccab71af2f616a592492c0350eb57db23b",
     "path": "resources/info/oldInfo/*/info.json"
-  }
+  },
+  "additions": [
+    {
+      "build": 161,
+      "version": "4.1.0",
+      "commit": "f1f9c7c2fd2fd14c8b498dfdee0d3bfcaded5cc3",
+      "path": "resources/info/oldInfo/161/info.json",
+      "officialRelease": "https://apps.apple.com/cn/app/phigros/id1454809109"
+    }
+  ]
 }

@@ -3400,5 +3400,25 @@
     "sourceTitles": [
       "MARENOL"
     ]
+  },
+  {
+    "songId": "d286fb8f-da30-5f93-8f29-33aeb90a1c53",
+    "providerId": "OMG.DopamnevszEnsEn",
+    "title": "OMG",
+    "composer": "Dopam!ne vs zEnsEn",
+    "illustrator": "古テ壱",
+    "sourceTitles": [
+      "OMG"
+    ]
+  },
+  {
+    "songId": "fbc84faf-5b10-58c8-9f44-dcb267deeb91",
+    "providerId": "STARGAZERS.proxime",
+    "title": "STARGAZERS",
+    "composer": "proxime()",
+    "illustrator": "57_dayo [edited by Stelli]",
+    "sourceTitles": [
+      "STARGAZERS"
+    ]
   }
 ]

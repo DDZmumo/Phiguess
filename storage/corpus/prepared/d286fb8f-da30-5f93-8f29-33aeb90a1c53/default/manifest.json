@@ -1,0 +1,19 @@
+{
+  "songId": "d286fb8f-da30-5f93-8f29-33aeb90a1c53",
+  "title": "OMG",
+  "aliases": [
+    "OMG"
+  ],
+  "version": "ez-clean-4ba0473e65401950",
+  "variant": "default",
+  "chapterName": "Chapter EX-TAKUMI³ 精选集",
+  "contentKind": "non-main",
+  "introducedVersion": "4.1.0",
+  "removed": false,
+  "composer": "Dopam!ne vs zEnsEn",
+  "illustrator": "古テ壱",
+  "original": "../../../source/Raw/Non-main/Chapter EX-TAKUMI³ 精选集/OMG.DopamnevszEnsEn.3c1bc3a6.webp",
+  "assets": {
+    "ez": "../../../source/Non-main/Chapter EX-TAKUMI³ 精选集/EZ/OMG.DopamnevszEnsEn.4ba0473e.webp"
+  }
+}

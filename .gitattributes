@@ -1,1 +1,3 @@
 data/providers/phi-plugin/nicklist.yaml text eol=lf
+# Keep the metadata hash consistent across platforms and retain the empty AT column.
+data/providers/phi-plugin/info.csv text eol=lf whitespace=-blank-at-eol

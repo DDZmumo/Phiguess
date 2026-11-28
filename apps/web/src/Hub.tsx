@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 're
 import { ArrowRight, Check, LogOut, Settings, X } from 'lucide-react';
 import { type RoomView } from '../../../packages/contracts/src';
 import { api, ApiError, errorMessage, uploadAvatar } from './api';
+import {copyText} from './clipboard';
 import { go, useReducedMotion } from './hooks';
 import {setMenuMusicActive} from './menu-music';
 import { useStore, type Session } from './store';
@@ -19,8 +20,35 @@ import {AnswerTint} from './AnswerNotice';
 import {clearRoomNotice,readRoomNotice} from './room-removal';
 
 const labels={practice:'单人游戏',room:'多人房间'};
+const QQ_GROUP_NUMBER='1138164982';
 export const MULTIPLAYER_ENABLED=import.meta.env.VITE_MULTIPLAYER_ENABLED!=='false';
 type HubTab='game'|'board'|'aliases'|'settings';
+
+function HubGroupLink(){
+  const [copyStatus,setCopyStatus]=useState('');
+  useEffect(()=>{
+    if(!copyStatus)return;
+    const timer=setTimeout(()=>setCopyStatus(''),1800);
+    return()=>clearTimeout(timer);
+  },[copyStatus]);
+
+  async function copyGroupNumber(){
+    try{
+      await copyText(QQ_GROUP_NUMBER);
+      setCopyStatus('已复制');
+    }catch{
+      setCopyStatus('复制失败');
+    }
+  }
+
+  return <div className="hub-footer-group">
+    <span>QQ 群</span>
+    <a href="https://qm.qq.com/q/59SGnXL7Ta" target="_blank" rel="noopener noreferrer" aria-label={`加入 QQ 群 ${QQ_GROUP_NUMBER}`}>{QQ_GROUP_NUMBER}</a>
+    <button type="button" aria-label="复制群号" onClick={()=>void copyGroupNumber()}>复制</button>
+    <span className="hub-footer-copy-status" role="status">{copyStatus}</span>
+  </div>;
+}
+
 export function Hub({route='/account'}:{route?:string}) {
   const session=useStore(s=>s.session),setSession=useStore(s=>s.setSession),preferences=useStore(s=>s.preferences);
   const setMatch=useStore(s=>s.setMatch),setRoom=useStore(s=>s.setRoom),matchId=useStore(s=>s.matchId),roomCode=useStore(s=>s.roomCode);
@@ -368,7 +396,7 @@ export function Hub({route='/account'}:{route?:string}) {
     <div className="hub-bottom-line"><div className="hub-footer-actions" data-expanded={footerExpanded} onClickCapture={()=>{if(footerExpanded)setFooterActivity(n=>n+1);}}>
       <a className="hub-footer-home" href="#/" aria-label={footerExpanded?'返回开屏页':'Phiguess'} aria-expanded={footerExpanded} aria-controls="hub-github-link" onClick={event=>{event.preventDefault();if(launchLocked.current)return;if(!footerExpanded)setFooterExpanded(true);else returnTitle();}}><span aria-hidden="true">Phiguess</span><span aria-hidden="true">返回开屏页</span></a>
       <a id="hub-github-link" className="hub-footer-github" href="https://github.com/DDZmumo/Phiguess" target="_blank" rel="noopener noreferrer" tabIndex={footerExpanded?0:-1} aria-hidden={!footerExpanded}>前往 Github</a>
-    </div><IcpLink/></div>
+    </div><HubGroupLink/><IcpLink/></div>
     <div ref={launchShade} className="hub-launch-shade" aria-hidden="true"/>
     <div ref={roomFade.shade} className="room-navigation-shade" data-active={roomFade.active} aria-hidden="true"/>
   </section>;

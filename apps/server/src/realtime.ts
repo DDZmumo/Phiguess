@@ -40,7 +40,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnMo
       try {
         const origin = socket.handshake.headers.origin;
         const config=configuration();
-        if (origin && !isAllowedOrigin(origin,config.PUBLIC_ORIGIN,config.NODE_ENV)) throw new Error('Origin rejected');
+        if (origin && !isAllowedOrigin(origin,config.PUBLIC_ORIGIN,config.NODE_ENV,config.ADDITIONAL_ORIGINS)) throw new Error('Origin rejected');
         socket.data.user=await this.auth.authenticate(socket.handshake.auth.token);
         const existing = [...server.sockets.sockets.values()].filter(s=>s.data.user?.id===socket.data.user.id).length;
         if (existing>=3) throw new Error('Too many connections');

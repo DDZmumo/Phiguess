@@ -4,15 +4,17 @@
 
 | 内容 | 数量 |
 |---|---:|
-| Raw / EZ 无损 WebP | Raw 351，EZ 351，共 702 |
-| 独立可玩歌曲 | 339 |
-| 可玩歌曲 / 曲绘变体套组 | 351 |
-| 导入清单 | 351，仅引用 original 和 assets.ez |
+| Raw / EZ 无损 WebP | Raw 353，EZ 353，共 706 |
+| 独立可玩歌曲 | 341 |
+| 可玩歌曲 / 曲绘变体套组 | 353 |
+| 导入清单 | 353，仅引用 original 和 assets.ez |
 | 待补曲绘 | 0 |
 
 同曲的不同曲绘仍共用歌曲 ID，抽题按歌曲去重。原图与 EZ 源文件保留章节和第九章 Part1/Part2 目录；`prepared/<songId>/<variant>/manifest.json` 仅是清单。原 PNG 的校验信息保存在 `lossless-webp-report.json`。
 
 非主线补充源图 291 张：254 张通过内置图像模型去除曲名/作者后作为 EZ，35 张无相关文字，逐字节复用 Raw；`Break Over` 与 `MARENOL` 已使用用户提供的去字成图补齐 EZ，全部 291 张已入库。模型输出转无损 WebP 的解码像素逐张核对一致，来源及哈希见 `non-main-import-source.json` 和 `non-main-excluded.json`。
+
+Phigros 4.1.0 追加《OMG》（TAKUMI³）和《STARGAZERS》（vivid/stasis）。两首的 Raw 与生图模型去字后的 EZ 以无损 WebP 保存，来源与哈希记在曲库索引。《Fixations Toward the Stars》和《valor/starcross》沿用歌曲 ID 并归入 vivid/stasis。《Inverted World》的 AT 16.5 记在上游谱面表，PhiGuess 沿用现有的猜图资产。[官方更新说明](https://apps.apple.com/cn/app/phigros/id1454809109) · [谱面定数对比](https://phibot.dev/zh/versions)
 
 ## 目录
 

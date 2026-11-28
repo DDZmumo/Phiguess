@@ -2,6 +2,18 @@
 
 本机开发不要求安装 Docker。本文提供 Linux 单机／NAT 部署模板，入口端口、反向代理和 HTTPS 配置应按实际服务器环境调整。不要同时启动两个 API 实例：房间在内存，启动恢复逻辑也按单实例设计。
 
+## 当前生产环境（2026-11-11）
+
+生产站已迁移至阿里云杭州 ECS `101.37.236.207`，项目目录仍为 `/opt/phiguess`。`phiguess.cn` 和 `www.phiguess.cn` 的 A 记录指向该 IP，通过标准 443 端口提供 HTTPS；www 独立访问，不跳转主域名。`direct.phiguess.cn` 过渡入口已不再使用，证书续期仅包含主域名和 www。
+
+- Nginx 模板：[phiguess.aliyun.conf](../deploy/phiguess.aliyun.conf)，安装位置 `/www/server/panel/vhost/nginx/phiguess.conf`。
+- 后端服务：`phiguess.service`，Node 位于 `/opt/phiguess-node/bin/node`，PostgreSQL 17 仅监听本机。
+- `PUBLIC_ORIGIN=https://phiguess.cn`；`ADDITIONAL_ORIGINS` 包含 www、direct 和保留的 IP 入口。数据库凭据仅保存在服务器 `.env`。
+- Let's Encrypt 证书位于 `/etc/phiguess-acme/live/phiguess.cn/`。`phiguess-cert-renew.timer` 每日检查两次，通过 HTTP-01 自动续期，不依赖 Cloudflare 或 DNS API 凭据。
+- 原入口 `http://211.154.18.252:10291/` 保留：静态页面由旧机提供，API 和 WebSocket 转发至阿里云，使用同一份数据库。旧机的 `phiguess.service` 已停止并禁用，避免两边同时写入。
+
+迁移保留全部 storage 资源、头像与历史数据；切换前核对了 15 张表的记录数及内容指纹，并核对 3,053 个曲绘/原始素材文件的 SHA-256。旧机回退资料在 `/opt/phiguess-backups/aliyun-cutover-20261111/`，阿里云迁移资料在 `/root/phiguess-migration/`。恢复旧机写入前，必须先停止阿里云写入并同步最新数据库，不能直接启动旧快照。
+
 ## NAT 入口与 HTTPS
 
 云服务商提供 NAT 映射时，将一个外部 TCP 端口映射到服务器入口端口即可，HTTP 接口和 Socket.IO 共用入口；PostgreSQL 5432 不映射公网。
@@ -75,7 +87,7 @@ Caddy 原生配置把 `api:3000` 改为 `127.0.0.1:3000`，将静态文件 root 
 
 ## 宝塔 Nginx 缓存与连接
 
-现用宝塔 Nginx 站点模板见 [phiguess.baota.conf](../deploy/phiguess.baota.conf)，公网 NAT 10291 对应本机 8080。模板为带内容哈希的 `/assets/` 资源设置一年 immutable 缓存，HTML 使用 `no-cache` 以便发布后重新校验；未带哈希的教学和效果文件缓存一小时。宝塔全局 gzip 需已启用，并包含 JavaScript、CSS 和 `image/svg+xml`。
+原 NAT 部署的宝塔 Nginx 模板见 [phiguess.baota.conf](../deploy/phiguess.baota.conf)，公网 NAT 10291 对应本机 8080；当前生产部署使用上方阿里云模板。模板为带内容哈希的 `/assets/` 资源设置一年 immutable 缓存，HTML 使用 `no-cache` 以便发布后重新校验；未带哈希的教学和效果文件缓存一小时。宝塔全局 gzip 需已启用，并包含 JavaScript、CSS 和 `image/svg+xml`。
 
 API 通过 HTTP/1.1 与独立 upstream 连接池复用后端连接，清空普通 API 的 `Connection` 头；Socket.IO 保留 Upgrade 配置。模板不启用 API 代理缓存，受保护题图仍遵循后端的 `private, no-store`。修改前备份站点配置，先执行 `/www/server/nginx/sbin/nginx -t`，通过后再用 `nginx -s reload` 平滑加载。静态缓存主要减少重复访问的下载，连接复用减少连接开销，不代表判题本身或公网延迟会大幅缩短。
 

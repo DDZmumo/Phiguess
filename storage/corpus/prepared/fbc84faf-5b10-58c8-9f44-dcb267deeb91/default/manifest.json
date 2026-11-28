@@ -1,0 +1,19 @@
+{
+  "songId": "fbc84faf-5b10-58c8-9f44-dcb267deeb91",
+  "title": "STARGAZERS",
+  "aliases": [
+    "STARGAZERS"
+  ],
+  "version": "ez-clean-00f7080427596edb",
+  "variant": "default",
+  "chapterName": "Chapter EX-vivid/stasis 精选集",
+  "contentKind": "non-main",
+  "introducedVersion": "4.1.0",
+  "removed": false,
+  "composer": "proxime()",
+  "illustrator": "57_dayo [edited by Stelli]",
+  "original": "../../../source/Raw/Non-main/Chapter EX-vivid-stasis 精选集/STARGAZERS.proxime.1bf03f15.webp",
+  "assets": {
+    "ez": "../../../source/Non-main/Chapter EX-vivid-stasis 精选集/EZ/STARGAZERS.proxime.00f70804.webp"
+  }
+}

@@ -30,9 +30,17 @@ export class ArtworkPreloader {
     if(!pending||pending.round!==round||!key)return;
     const abort=()=>pending.controller.abort();
     signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();
-    try{const value=await pending.promise;if(signal.aborted)return;return await decryptPreloadedArtwork(value.bytes,key,value.mime);}
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try{
+      // A low-priority transfer must not become a 30-second gate for the visible round.
+      const value=await Promise.race([pending.promise,new Promise<undefined>(resolve=>{
+        timer=setTimeout(()=>{pending.controller.abort();resolve(undefined);},500);
+      })]);
+      if(!value||signal.aborted)return;
+      return await decryptPreloadedArtwork(value.bytes,key,value.mime);
+    }
     catch{return undefined;}
-    finally{signal.removeEventListener('abort',abort);if(this.pending===pending)this.pending=undefined;}
+    finally{if(timer!==undefined)clearTimeout(timer);signal.removeEventListener('abort',abort);if(this.pending===pending)this.pending=undefined;}
   }
   cancel(){this.pending?.controller.abort();this.pending=undefined;}
 }
