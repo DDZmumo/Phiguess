@@ -14,7 +14,7 @@ const img=(path:string)=>path.startsWith('/')?path:'/library/'+path.replace(/^as
 const normalize=(value:string)=>value.normalize('NFKC').toLowerCase().replace(/[\s'’`]/g,'');
 function matchingSongs(catalog:Catalog|null,chapter:string,query:string){
  const text=normalize(query);
- return (catalog?.songs??[]).filter(song=>chapter==='*'||chapter==='@collab'&&song.chapter.startsWith('Chapter EX')||song.chapter===chapter).filter(song=>!text||[song.title,...song.aliases].some(alias=>normalize(alias).includes(text)));
+ return (catalog?.songs??[]).filter(song=>chapter==='*'||chapter==='@collab'&&song.chapter.startsWith('Chapter EX')||song.chapter===chapter).filter(song=>!text||[song.title,...song.aliases,...song.searchAliases??[]].some(alias=>normalize(alias).includes(text)));
 }
 const curve='cubic-bezier(.349072516,.352504606,0,.998208084)';
 function useWindow(ref:RefObject<HTMLElement|null>,open:boolean,reduced:boolean){

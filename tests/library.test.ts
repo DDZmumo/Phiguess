@@ -37,8 +37,10 @@ test('library deduplicates alternate illustrations and reflects applied aliases'
   for(const variant of ['illustration-at','illustration-in']){const file=resolve(directory,variant+'.json');await writeFile(file,JSON.stringify({songId:id,title,aliases:[' old '],chapter:7,chapterName:'Library fixture chapter',composer:'Composer',illustrator:'Artist',variant,version:'library-fixture',original:'source.webp',hints:['one','two','three'],assets:{ez:'source.webp'}}));await importAssets(db,file);}
   const plain=randomUUID();await db.query('INSERT INTO songs(id,title,aliases) VALUES($1,$2,$3)',[plain,'Without artwork',JSON.stringify(['Without artwork','nickname'])]);
   const service=new LibraryService(db),before=await service.catalog();assert.equal(before.songs.filter(song=>song.id===id).length,1);const row=before.songs.find(song=>song.id===id)!;assert.match(row.image!,/^\/api\/showcase\//);assert.equal(row.chapter,'Library fixture chapter');assert.equal(before.songs.find(song=>song.id===plain)?.image,null);
-  assert.deepEqual(row.aliases,['old','月光橋']);
+  assert.deepEqual(row.aliases,['old']);assert.deepEqual(row.searchAliases,['月光橋']);
   const result=await applyAliasSnapshot(db,{raw:'provider:\n  - 7\n  - latest alias\n',commit:'1'.repeat(40),sourceUpdatedAt:'2026-10-19T11:24:15Z'},[{songId:id,providerId:'provider',title}],{snapshotRoot:resolve(directory,'snapshots')});assert.equal(result.updated,1);
-  const after=await service.catalog();assert.deepEqual(after.songs.find(song=>song.id===id)?.aliases,['7','latest alias','月光橋']);assert.equal(after.updatedAt,'2026-10-19T11:24:15.000Z');assert.ok(after.chapters.some(chapter=>chapter.id==='Library fixture chapter'&&chapter.count===1));
+  const after=await service.catalog(),updated=after.songs.find(song=>song.id===id);
+  assert.deepEqual(updated?.aliases,['7','latest alias']);assert.deepEqual(updated?.searchAliases,['月光橋']);
+  assert.equal(after.updatedAt,'2026-10-19T11:24:15.000Z');assert.ok(after.chapters.some(chapter=>chapter.id==='Library fixture chapter'&&chapter.count===1));
  }finally{await db.close();}
 });

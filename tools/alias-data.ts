@@ -1,7 +1,7 @@
 import {Converter} from 'opencc-js';
 import YAML from 'yaml';
+import {toSimplifiedChinese} from '../packages/game-core/src/simplified-chinese';
 
-const toSimplified=Converter({from:'t',to:'cn'});
 const toTraditional=Converter({from:'cn',to:'t'});
 const toTaiwan=Converter({from:'t',to:'tw'});
 const toHongKong=Converter({from:'t',to:'hk'});
@@ -12,7 +12,7 @@ export function expandChineseAliases(title:string,aliases:readonly string[]):str
  const known=new Set([title,...aliases]);
  for(const name of [title,...aliases]){
   if(!han.test(name))continue;
-  const simplified=toSimplified(name);
+  const simplified=toSimplifiedChinese(name);
   const traditional=toTraditional(simplified);
   for(const variant of [simplified,traditional,toTaiwan(traditional),toHongKong(traditional)]){
    if(variant.length>200||known.has(variant))continue;

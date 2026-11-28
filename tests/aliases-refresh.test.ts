@@ -60,7 +60,10 @@ test('automatic aliases publish without restarting or changing existing games',{
     assert.equal((await guess(freshRoom.id,4,0,'old answer')).correct,false);
     assert.equal((await guess(freshRoom.id,4,0,'银河')).correct,true);
     for(const query of ['時光','银河'])assert.deepEqual((await catalog.search(query)).map(row=>row.id),[song]);
-    const current=await library.catalog();assert.deepEqual(current.songs.find(s=>s.id===song)?.aliases,latestAliases);assert.equal(current.updatedAt,latest.sourceUpdatedAt.replace('Z','.000Z'));
+    const current=await library.catalog(),entry=current.songs.find(s=>s.id===song);
+    assert.deepEqual(entry?.aliases,['new answer','时光机','银河']);
+    assert.deepEqual(entry?.searchAliases,['銀河','時光機']);
+    assert.equal(current.updatedAt,latest.sourceUpdatedAt.replace('Z','.000Z'));
    }finally{Date.now=realNow;await games.onModuleDestroy();}
   });
   await t.test('dry runs do not publish and identical revisions do not rewrite state',async()=>{

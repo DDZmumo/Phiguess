@@ -2,6 +2,7 @@ import {Injectable} from '@nestjs/common';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import type {LibraryCatalog,LibraryChapter,LibrarySong} from '../../../packages/contracts/src';
+import {toSimplifiedChinese} from '../../../packages/game-core/src/simplified-chinese';
 import {Db} from './db';
 import {configuration} from './config';
 
@@ -45,7 +46,14 @@ export class LibraryService {
     WHERE s.enabled`),this.chapterMetadata(),this.updatedAt()]);
   const songs:LibrarySong[]=rows.rows.sort((a,b)=>(metadata.get(a.id)?.order??Number.MAX_SAFE_INTEGER)-(metadata.get(b.id)?.order??Number.MAX_SAFE_INTEGER)||a.title.localeCompare(b.title)).map(row=>{
    const title=row.title.trim(),chapter=metadata.get(row.id)?.chapter??row.chapter_name??(row.chapter?`${String(row.chapter).padStart(2,'0')} 主线章节`:'其他歌曲');
-   return {id:row.id,title,composer:row.composer??'',illustrator:row.illustrator??'',chapter,aliases:[...new Set((row.aliases??[]).filter(a=>typeof a==='string').map(a=>a.trim()).filter(a=>a&&a!==title))],image:row.artwork_id&&row.original_preview_key?`/api/showcase/${row.artwork_id}/image`:null};
+   const names=new Set((row.aliases??[]).filter(a=>typeof a==='string').map(a=>a.trim()).filter(a=>a&&a!==title));
+   const aliases:string[]=[],searchAliases:string[]=[];
+   for(const alias of names){
+    if(toSimplifiedChinese(alias)===alias)aliases.push(alias);
+    else searchAliases.push(alias);
+   }
+   return {id:row.id,title,composer:row.composer??'',illustrator:row.illustrator??'',chapter,aliases,
+    ...(searchAliases.length?{searchAliases}:{}),image:row.artwork_id&&row.original_preview_key?`/api/showcase/${row.artwork_id}/image`:null};
   });
   const chapters:LibraryChapter[]=[];for(const song of songs){let chapter=chapters.find(c=>c.id===song.chapter);if(!chapter){const group=libraryChapterGroup(song.chapter);chapter={id:song.chapter,name:song.chapter,group,cover:group==='other'&&song.image?song.image:`/library/covers/${libraryChapterCover(song.chapter)}.webp`,count:0};chapters.push(chapter);}chapter.count++;}
   return {songs,chapters,updatedAt};
