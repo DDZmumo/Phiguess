@@ -6,7 +6,8 @@ import type { User } from './auth';
 import { Events,type RoomLoadingRemoval } from './events';
 import { GamesService } from './games';
 
-interface Room extends RoomView { touchedAt: number }
+export interface RestartRoom extends RoomView { touchedAt: number }
+type Room=RestartRoom;
 const scopeKey=(scopes:RoomOptions['artworkScopes'])=>[...new Set(scopes??['main','non-main','removed','april-fools'])].sort().join('|');
 @Injectable()
 export class RoomsService implements OnModuleDestroy {
@@ -28,6 +29,13 @@ export class RoomsService implements OnModuleDestroy {
     void this.queue.run(async()=>{for(const room of this.rooms.values())if(room.matchId===match.id){room.matchId=null;room.starting=false;for(const player of room.players)player.ready=false;this.publish(room);}});
   };
   onModuleDestroy() { clearInterval(this.timer);this.events.off('match',this.onMatch);this.events.off('room:loading-removed',this.onLoadingRemoved); }
+  async pauseForRestart():Promise<RestartRoom[]>{
+    clearInterval(this.timer);
+    return this.queue.run(async()=>[...this.rooms.values()]);
+  }
+  resumeRestart(rooms:RestartRoom[]){
+    for(const room of rooms)this.rooms.set(room.code,room);
+  }
   private sweep() {
     for (const [code,room] of this.rooms) if (Date.now()-room.touchedAt > 3*3600_000) this.rooms.delete(code);
   }

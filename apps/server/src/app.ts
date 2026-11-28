@@ -27,5 +27,4 @@ export function configureApp(app: INestApplication) {
   app.use('/api/auth/guest',rateLimit({windowMs:3600_000,limit:10,standardHeaders:'draft-8',legacyHeaders:false}));
   app.use('/api/auth/login',rateLimit({windowMs:15*60_000,limit:20,standardHeaders:'draft-8',legacyHeaders:false}));
   app.use('/api/me/avatar',rateLimit({windowMs:60_000,limit:6,standardHeaders:'draft-8',legacyHeaders:false}));
-  app.enableShutdownHooks();
 }

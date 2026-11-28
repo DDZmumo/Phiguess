@@ -1,4 +1,5 @@
 import { Logger, OnModuleDestroy } from '@nestjs/common';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ConnectedSocket, MessageBody, OnGatewayConnection, OnGatewayInit, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { z } from 'zod';
@@ -13,6 +14,7 @@ import { RoomsService } from './rooms';
 @WebSocketGateway({ maxHttpBufferSize: 8192, transports:['websocket','polling'] })
 export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnModuleDestroy {
   @WebSocketServer() server!: Server;
+  private subscriptionsPaused=false;
   private logger = new Logger(RealtimeGateway.name);
   private onMatch = (view: MatchView,userId?:string) => this.server.to(userId?`match:${view.id}:user:${userId}`:`match:${view.id}`).emit('match:state',view);
   private onRoom = (view: RoomView) => {
@@ -36,6 +38,8 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnMo
   };
   constructor(private readonly auth: AuthService, private readonly rooms: RoomsService, private readonly games: GamesService, private readonly events: Events) {}
   afterInit(server: Server) {
+    server.engine.use((_request:IncomingMessage,_response:ServerResponse,next:(error?:Error)=>void)=>
+      next(this.subscriptionsPaused?new Error('Phiguess 正在更新'):undefined));
     server.use(async (socket,next) => {
       try {
         const origin = socket.handshake.headers.origin;
@@ -49,6 +53,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnMo
     });
     this.events.on('match',this.onMatch); this.events.on('room',this.onRoom); this.events.on('room:empty',this.onEmpty);this.events.on('room:loading-removed',this.onRoomRemoved);this.events.on('room:member-removed',this.onMemberRemoved);
   }
+  pauseSubscriptions(paused:boolean){this.subscriptionsPaused=paused;}
   handleConnection(socket: Socket) {
     // Revalidate sessions periodically so expiry/logout also revokes broadcasts.
     const timer = setInterval(() => { void this.auth.authenticate(socket.handshake.auth.token).catch(()=>socket.disconnect(true)); },30_000);
@@ -56,10 +61,12 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnMo
   }
   private async checked<T>(socket: Socket, fn: (user: User)=>Promise<T>|T) {
     try {
+      if(this.subscriptionsPaused)return {ok:false,error:'Phiguess 正在更新'};
       const now=Date.now();
       if (now-(socket.data.windowAt ?? 0)>60_000) { socket.data.windowAt=now; socket.data.requests=0; }
       if ((socket.data.requests=(socket.data.requests ?? 0)+1)>60) return {ok:false,error:'Rate limit exceeded'};
       const user=await this.auth.authenticate(socket.handshake.auth.token);
+      if(this.subscriptionsPaused)return {ok:false,error:'Phiguess 正在更新'};
       return {ok:true,data:await fn(user)};
     } catch (error) {
       this.logger.debug('Rejected socket subscription');

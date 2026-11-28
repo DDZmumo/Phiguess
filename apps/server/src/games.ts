@@ -1,7 +1,8 @@
 import { BadRequestException, ConflictException, ForbiddenException, GoneException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { createCipheriv, randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { deserialize, serialize } from 'node:v8';
 import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { configuration } from './config';
@@ -15,6 +16,7 @@ import { Events } from './events';
 import {withReferencePlayer,type LeaderboardEntry} from './leaderboard-reference';
 import {GeneratedArtworks,type ServedArtwork} from './generated-artworks';
 import {nonMainHint} from './version-hints';
+import type { RestartRoom } from './rooms';
 const compressArtwork=promisify(gzip);
 
 interface Match {
@@ -46,6 +48,30 @@ interface Match {
   preparedNext?:{round:number;ready:boolean;failures:number;retryAt:number};
 }
 interface LifeState{dead:boolean;survivalMs:number;aliveSince:number|null}
+interface RestartCheckpoint {
+  format:1;
+  savedAt:number;
+  matches:Match[];
+  rooms:RestartRoom[];
+}
+
+function copyForRestart(match:Match,master?:Match):Match {
+  const copy:Match={...match,master,lanes:undefined,preloadedImage:undefined,preparedNext:undefined,filling:false};
+  if(match.lanes)copy.lanes=new Map([...match.lanes].map(([id,lane])=>[id,copyForRestart(lane,copy)]));
+  return copy;
+}
+
+function shiftMatchClock(match:Match,shift:number){
+  match.startsAt+=shift;
+  match.deadline+=shift;
+  match.touchedAt+=shift;
+  if(match.nextAt)match.nextAt+=shift;
+  if(match.returnBlockedAt!==undefined)match.returnBlockedAt+=shift;
+  if(match.loadingDeadlineAt!==undefined)match.loadingDeadlineAt+=shift;
+  if(match.roomStartedAt!==undefined)match.roomStartedAt+=shift;
+  if(match.matchEndsAt!==undefined)match.matchEndsAt+=shift;
+}
+
 @Injectable()
 export class GamesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(GamesService.name);
@@ -53,19 +79,103 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
   private readonly queue = new SerialQueue();
   private timer?: NodeJS.Timeout;
   private ticking = false;
+  private restartCheckpoint?:Buffer;
   constructor(private readonly db: Db, private readonly catalog: CatalogService, private readonly events: Events,private readonly generated:GeneratedArtworks=new GeneratedArtworks(db)) {}
   async onModuleInit() {
     // This application is deliberately single-instance. Never run two replicas.
-    await this.db.query(`UPDATE match_players p SET survival_ms=p.survival_ms+GREATEST(0,EXTRACT(EPOCH FROM(LEAST(now(),COALESCE(m.match_started_at+m.match_seconds*interval '1 second',now()))-p.alive_since))*1000)::int,alive_since=NULL FROM matches m WHERE p.match_id=m.id AND m.mode='room' AND m.status='active' AND p.alive_since IS NOT NULL`);
-    await this.db.query("UPDATE matches SET status='interrupted',finished_at=now() WHERE status='active'");
+    await rm(this.restartPath()+'.tmp',{force:true});
+    const checkpoint=await readFile(this.restartPath()).catch(error=>{
+      if(error.code==='ENOENT')return undefined;
+      throw error;
+    });
+    if(checkpoint){
+      const state=deserialize(checkpoint) as RestartCheckpoint;
+      if(state?.format!==1||!Number.isSafeInteger(state.savedAt)||!Array.isArray(state.matches)||!Array.isArray(state.rooms))
+        throw new Error('Invalid restart checkpoint');
+      this.restartCheckpoint=checkpoint;
+    }else{
+      await this.db.transaction(sql=>this.interruptUnrestored(sql,[]));
+    }
     this.timer = setInterval(() => {
-      if (this.ticking) return;
+      if (this.restartCheckpoint||this.ticking) return;
       this.ticking = true;
       void this.tick().catch(e => this.logger.error('Game tick failed', e instanceof Error ? e.stack : undefined)).finally(() => { this.ticking = false; });
     }, 250);
     this.timer.unref();
   }
-  async onModuleDestroy() { if (this.timer) clearInterval(this.timer); await this.queue.run(async () => undefined); }
+
+  private restartPath(){return join(configuration().GENERATED_ASSET_DIR,'.restart-checkpoint');}
+
+  private async interruptUnrestored(sql:Sql,restored:string[]){
+    await sql.query(`UPDATE match_players p SET survival_ms=p.survival_ms+GREATEST(0,EXTRACT(EPOCH FROM(LEAST(now(),COALESCE(m.match_started_at+m.match_seconds*interval '1 second',now()))-p.alive_since))*1000)::int,alive_since=NULL
+      FROM matches m WHERE p.match_id=m.id AND m.mode='room' AND m.status='active' AND p.alive_since IS NOT NULL AND NOT (m.id=ANY($1::uuid[]))`,[restored]);
+    await sql.query("UPDATE matches SET status='interrupted',finished_at=now() WHERE status='active' AND NOT (id=ANY($1::uuid[]))",[restored]);
+  }
+
+  async pauseForRestart() {
+    if(this.timer)clearInterval(this.timer);
+    await this.queue.run(async()=>undefined);
+  }
+
+  async saveRestart(rooms:RestartRoom[]){
+    const matches=[...this.matches.values()].filter(match=>match.status==='playing'||match.status==='reveal').map(match=>copyForRestart(match));
+    const state:RestartCheckpoint={format:1,savedAt:Date.now(),matches,rooms};
+    const path=this.restartPath(),temporary=path+'.tmp';
+    await mkdir(configuration().GENERATED_ASSET_DIR,{recursive:true});
+    try{
+      await writeFile(temporary,serialize(state),{flag:'wx',mode:0o600,flush:true});
+      await rename(temporary,path);
+    }finally{await rm(temporary,{force:true});}
+  }
+
+  async resumeRestart():Promise<RestartRoom[]> {
+    if(!this.restartCheckpoint)return [];
+    const state=deserialize(this.restartCheckpoint) as RestartCheckpoint;
+    const shift=Math.max(0,Date.now()-state.savedAt);
+    const restored=await this.db.transaction(async sql=>{
+      const active=new Set((await sql.query<{id:string}>("SELECT id FROM matches WHERE status='active'")).rows.map(row=>row.id));
+      const matches=state.matches.filter(match=>active.has(match.id));
+      for(const match of matches){
+        shiftMatchClock(match,shift);
+        for(const lane of match.lanes?.values()??[])shiftMatchClock(lane,shift);
+        if(match.aliveSince)for(const [id,since] of match.aliveSince){
+          if(since!==null)match.aliveSince.set(id,since+shift);
+        }
+        await this.restoreRoundTimes(sql,match);
+      }
+      await this.interruptUnrestored(sql,matches.map(match=>match.id));
+      return matches;
+    });
+    await rm(this.restartPath());
+    for(const match of restored)this.matches.set(match.id,match);
+    this.restartCheckpoint=undefined;
+    return state.rooms.map(room=>({
+      ...room,touchedAt:room.touchedAt+shift,
+      ...(room.matchId&&!this.matches.has(room.matchId)
+        ?{matchId:null,starting:false,players:room.players.map(player=>({...player,ready:false}))}:{}),
+    }));
+  }
+
+  private async restoreRoundTimes(sql:Sql,match:Match){
+    if(!match.lanes&&match.status==='playing'){
+      await sql.query('UPDATE match_rounds SET starts_at=$3,deadline=$4 WHERE match_id=$1 AND round=$2',
+        [match.id,match.round,new Date(match.startsAt),new Date(match.deadline)]);
+    }
+    if(match.mode!=='room')return;
+    if(match.roomStartedAt!==undefined)
+      await sql.query('UPDATE matches SET match_started_at=$2 WHERE id=$1',[match.id,new Date(match.roomStartedAt)]);
+    for(const user of match.users){
+      const game=match.lanes?.get(user.id)??match;
+      const since=match.aliveSince?.get(user.id)??null;
+      await sql.query('UPDATE match_players SET alive_since=$3 WHERE match_id=$1 AND user_id=$2',[match.id,user.id,since===null?null:new Date(since)]);
+      if(game.status==='playing'){
+        await sql.query('UPDATE match_player_rounds SET starts_at=$4,deadline=$5 WHERE match_id=$1 AND round=$2 AND user_id=$3 AND closed_at IS NULL',
+          [match.id,game.round,user.id,new Date(game.startsAt),new Date(game.deadline)]);
+      }
+    }
+  }
+
+  async onModuleDestroy() { await this.pauseForRestart(); }
   async createSolo(user: User, options: GameOptions,waitForReady=false) {
     const match=await this.queue.run(async () => {
       const active = [...this.matches.values()].find(m => ['playing','reveal'].includes(m.status) && m.users.some(u => u.id === user.id));
