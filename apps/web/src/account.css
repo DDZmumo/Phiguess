@@ -18,9 +18,11 @@
 .hub-tab-panel{position:absolute;inset:0;display:flex;flex-direction:column;gap:19px;min-width:0;min-height:0;overflow:auto;scrollbar-width:none;overscroll-behavior:contain}
 .hub-tab-panel::-webkit-scrollbar,.account-refresh .rank-list::-webkit-scrollbar{display:none}
 .hub-tab-panel.hub-board-panel{overflow:hidden}
-.hub-section-heading{display:flex;align-items:center;justify-content:space-between;padding-left:30px;min-height:32px;flex:none}
+.hub-section-heading{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;column-gap:8px;padding-left:30px;min-height:32px;flex:none}
 .hub-section-heading h1{margin:0;font-size:23px;font-weight:400;letter-spacing:1px}
 .hub-section-heading .small{font-size:14px;min-height:27px;padding:5px 22px;margin-right:10px}
+.hub-guessing-count{grid-column:2;grid-row:1;color:#c5d1da;font:16px/1.4 Interface,'Microsoft YaHei',sans-serif;white-space:nowrap}
+.hub-guessing-count strong{color:#eff8ff;font-variant-numeric:tabular-nums}
 .hub-profile{--card-cut:46px;--hub-profile-height:190px;position:relative;flex:none;min-width:0;height:var(--hub-profile-height);clip-path:polygon(var(--card-cut) 0,100% 0,calc(100% - var(--card-cut)) 100%,0 100%);background:linear-gradient(100deg,rgba(5,10,18,.82),rgba(7,13,21,.20) 64%,rgba(5,10,18,.34));filter:none;backdrop-filter:none}
 .hub-profile-main{--hub-profile-action-right:62px;--hub-profile-action-top:39px;--hub-profile-action-height:36px;--hub-tutorial-bottom:24px;position:relative;height:100%;display:flex;align-items:center;gap:24px;padding:35px 62px;min-width:0}
 .hub-avatar{position:relative;flex:none;width:82px;height:82px;padding:0;overflow:hidden;background:#647981}
@@ -186,7 +188,7 @@
 .hub-heading-english,.account-refresh .leaderboard-panel header .hub-heading-english{font:400 13px Saira,sans-serif;letter-spacing:3px;color:#a8b0bc}
 @media(max-aspect-ratio:1/1){.hub-heading-english,.account-refresh .leaderboard-panel header .hub-heading-english{font-size:16px}}
 
-.hub-profile-actions{display:flex;align-items:center;gap:12px;flex:none}
+.hub-profile-actions{grid-column:3;grid-row:1;justify-self:end;display:flex;align-items:center;gap:12px}
 .hub-profile-auth{--hub-profile-height:248px}
 .hub-identity .hub-auth-form{display:flex;flex-direction:column;align-items:stretch;gap:13px;border:0;width:100%;max-width:720px}
 .hub-auth-modes{display:flex;gap:8px}

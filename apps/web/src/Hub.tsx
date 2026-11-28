@@ -2,7 +2,7 @@ import {playSound} from './sound';
 import {IcpLink} from './IcpLink';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, Check, LogOut, Settings, X } from 'lucide-react';
-import { type RoomView } from '../../../packages/contracts/src';
+import { type GuessingActivity, type RoomView } from '../../../packages/contracts/src';
 import { api, ApiError, errorMessage, uploadAvatar } from './api';
 import {copyText} from './clipboard';
 import { go, useReducedMotion } from './hooks';
@@ -23,6 +23,28 @@ const labels={practice:'单人游戏',room:'多人房间'};
 const QQ_GROUP_NUMBER='1138164982';
 export const MULTIPLAYER_ENABLED=import.meta.env.VITE_MULTIPLAYER_ENABLED!=='false';
 type HubTab='game'|'board'|'aliases'|'settings';
+
+function GuessingCount({active}:{active:boolean}){
+  const [players,setPlayers]=useState<number|null>(null);
+  useEffect(()=>{
+    if(!active)return;
+    const controller=new AbortController();
+    let timer:number|undefined;
+    async function refresh(){
+      try{
+        if(!document.hidden){
+          const activity=await api<GuessingActivity>('guessing-activity','GET',undefined,controller.signal);
+          if(!controller.signal.aborted)setPlayers(activity.players);
+        }
+      }catch{/* Keep the previous count until the next refresh. */}
+      if(!controller.signal.aborted)timer=window.setTimeout(refresh,15_000);
+    }
+    void refresh();
+    return()=>{controller.abort();window.clearTimeout(timer);};
+  },[active]);
+
+  return players===null?null:<p className="hub-guessing-count">还有 <strong>{players}</strong> 只小鸽子在猜歌</p>;
+}
 
 function HubGroupLink(){
   const [copyStatus,setCopyStatus]=useState('');
@@ -311,7 +333,11 @@ export function Hub({route='/account'}:{route?:string}) {
     </nav>
     <div className="hub-content">
       <div ref={gamePanel} className="hub-tab-panel" aria-hidden={tab!=='game'} inert={tab!=='game'||tabPhase!=='idle'}>
-        <header className="hub-section-heading"><h1>玩家信息<span className="hub-heading-english">PLAYER INFO</span></h1><div className="hub-profile-actions">{session&&session.user.accountType!=='account'&&!loginOpen&&<button className="slant white small" onClick={()=>{playSound('ui.select');setAuthMode('login');setLoginOpen(true);setPassword('');setError('');}}><span>登录账号</span></button>}<button className="slant white small" onClick={()=>{playSound('ui.select');setName(session?.user.name||'');setEditing(true);}}><span>{session?'编辑资料':'建立档案'}</span></button></div></header>
+        <header className="hub-section-heading">
+          <h1>玩家信息<span className="hub-heading-english">PLAYER INFO</span></h1>
+          <GuessingCount active={tab==='game'}/>
+          <div className="hub-profile-actions">{session&&session.user.accountType!=='account'&&!loginOpen&&<button className="slant white small" onClick={()=>{playSound('ui.select');setAuthMode('login');setLoginOpen(true);setPassword('');setError('');}}><span>登录账号</span></button>}<button className="slant white small" onClick={()=>{playSound('ui.select');setName(session?.user.name||'');setEditing(true);}}><span>{session?'编辑资料':'建立档案'}</span></button></div>
+        </header>
         <section ref={card} className={`hub-profile ${showAuth?'hub-profile-auth':''}`} aria-label="玩家资料卡片">
           <div className="hub-profile-main">
             <button className="hub-avatar" aria-label="上传玩家头像" disabled={!session||pending} onClick={()=>avatarInput.current?.click()} title={session?'上传或更换头像':'先建立玩家档案'}><Avatar user={session?.user}/><span className="hub-avatar-label">更换</span></button>

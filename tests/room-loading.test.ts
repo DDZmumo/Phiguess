@@ -12,7 +12,7 @@ import {AuthService} from '../apps/server/src/auth';
 import {GamesService} from '../apps/server/src/games';
 import {RoomsService} from '../apps/server/src/rooms';
 import {migrate} from '../tools/migrate';
-import {ROOM_LOADING_TIMEOUT_MS,ROOM_LOADING_FORCE_START_MS,RoomOptions,type RoomRemovalNotice} from '../packages/contracts/src';
+import {GameOptions,ROOM_LOADING_TIMEOUT_MS,ROOM_LOADING_FORCE_START_MS,RoomOptions,type RoomRemovalNotice} from '../packages/contracts/src';
 
 test('room loading cutoff, removal and room admission',{timeout:90000},async t=>{
  const admin=new Db(),databaseUrl=process.env.DATABASE_URL!,schema=`loading_${randomUUID().replaceAll('-','')}`;
@@ -26,6 +26,36 @@ test('room loading cutoff, removal and room admission',{timeout:90000},async t=>
   async function begin(endless=false,count=3){const users=await Promise.all(Array.from({length:count},(_,index)=>auth.createGuest(`Loading ${index}`)));const room=await rooms.create(users[0]!.user,RoomOptions.parse({difficulty:endless?'in':'hd',rounds:endless?0:1,roundSeconds:30,healthCapacity:20,maxPlayers:8,...(endless?{matchSeconds:120}:{})}));for(const user of users.slice(1))await rooms.join(room.code,user.user);for(const user of users)await rooms.ready(room.code,user.user.id,true);const match=await rooms.start(room.code,users[0]!.user.id,true);assert.equal(match.loadingDeadlineAt,clock+ROOM_LOADING_TIMEOUT_MS);return {users,code:room.code,match};}
   async function socket(token:string){const connection=io(base,{auth:{token},transports:['websocket'],reconnection:false});sockets.push(connection);await new Promise<void>((resolve,reject)=>{connection.once('connect',()=>resolve());connection.once('connect_error',reject);});return connection;}
   const gone=(error:any)=>error.getStatus?.()===410&&error.getResponse().code==='ROOM_LOADING_REMOVED';
+  await t.test('guessing activity counts started solo and room players until their games finish',async()=>{
+   const soloUser=(await auth.createGuest('Solo activity')).user;
+   const lobbyUser=(await auth.createGuest('Lobby activity')).user;
+   await rooms.create(lobbyUser,RoomOptions.parse({difficulty:'hd'}));
+   const solo=await games.createSolo(soloUser,GameOptions.parse({difficulty:'hd',rounds:1}),true);
+   const {users:[a,b,c],code,match}=await begin();
+   async function expectPlayers(players:number){
+    const response=await fetch(base+'/api/guessing-activity');
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    assert.deepEqual(await response.json(),{players});
+   }
+   await expectPlayers(0);
+   const readySolo=await games.ready(solo.id,soloUser.id);
+   await games.ready(match.id,a!.user.id);
+   await games.ready(match.id,b!.user.id);
+   await rooms.leave(code,c!.user.id);
+   const readyRoom=await games.snapshot(match.id,a!.user.id);
+   await expectPlayers(0);
+   clock=Math.max(readySolo.startsAt,readyRoom.startsAt)+1;
+   await expectPlayers(3);
+   await games.returnFromChallenge(solo.id,soloUser.id);
+   await expectPlayers(2);
+   await games.skipRound(match.id,a!.user.id,0);
+   await games.skipRound(match.id,b!.user.id,0);
+   await expectPlayers(2);
+   clock+=2001;
+   await games.tick();
+   await expectPlayers(0);
+  });
   await t.test('only loaded players start after the cutoff, with host transfer and no result for excluded players',async()=>{
    const {users:[a,b,c],code,match}=await begin(true);await games.ready(match.id,b!.user.id);await games.ready(match.id,c!.user.id);
    const timedOut=await socket(a!.token),states:unknown[]=[];await timedOut.timeout(3000).emitWithAck('room:subscribe',{code});await timedOut.timeout(3000).emitWithAck('match:subscribe',{id:match.id});timedOut.on('match:state',view=>states.push(view));

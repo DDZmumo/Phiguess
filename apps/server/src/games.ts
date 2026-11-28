@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { configuration } from './config';
-import type { GameOptions, GuessInput, InfinityLeaderboardOptions, MatchView, NoiseHitInput, ResultRoundView, RoomOptions, RoomPerformanceView } from '../../../packages/contracts/src';
+import type { GameOptions, GuessingActivity, GuessInput, InfinityLeaderboardOptions, MatchView, NoiseHitInput, ResultRoundView, RoomOptions, RoomPerformanceView } from '../../../packages/contracts/src';
 import { correctHealthGain, DOWNGRADE_HINT_LABEL, INFINITY_ROUNDS, resolveHealthCapacity, timeoutHealthCost, RULES_VERSION,ROOM_RULES_VERSION,ROOM_LOADING_TIMEOUT_MS,ROOM_LOADING_FORCE_START_MS,type RoomRemovalNotice } from '../../../packages/contracts/src';
 import { scoreAnswer, SerialQueue } from '../../../packages/game-core/src';
 import type { User } from './auth';
@@ -633,6 +633,19 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
       WHERE m.id=$1 AND r.round=$2 AND m.status IN ('finished','interrupted')`,[id,round,userId])).rows[0];
     if(!row?.key)throw new NotFoundException('Result original is not available');
     return row as {title:string;key:string};
+  }
+  guessingActivity():GuessingActivity{
+    const now=Date.now(),players=new Set<string>();
+    for(const match of this.matches.values()){
+      if(match.status!=='playing'&&match.status!=='reveal')continue;
+      if(match.preparing||match.awaitingReady||now<match.startsAt)continue;
+      if(match.matchEndsAt!==undefined&&now>=match.matchEndsAt)continue;
+      for(const user of match.users){
+        const game=match.lanes?.get(user.id)??match;
+        if(game.status==='playing'||game.status==='reveal')players.add(user.id);
+      }
+    }
+    return {players:players.size};
   }
   async active(userId:string){
     return this.queue.run(async()=>{for(const m of this.matches.values())if(m.users.some(u=>u.id===userId)){const personal=m.lanes?.get(userId)??m;await this.advance(personal,Date.now());if(m.users.some(u=>u.id===userId)&&(personal.status==='playing'||personal.status==='reveal'))return {id:m.id,mode:m.mode};}return null;});

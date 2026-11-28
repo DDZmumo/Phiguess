@@ -68,6 +68,7 @@ export const RoomPlayerInput=z.object({userId:UUID}).strict();
 export const RULES_VERSION = 'v5-hint85';
 export const DOWNGRADE_HINT_LABEL = '得分减少，难度下降';
 
+export interface GuessingActivity { players:number }
 export interface PlayerView { id: string; name: string; avatarUrl?:string|null; score: number; answered: boolean; health?:number;dead?:boolean;survivalMs?:number;round?:number;skipped?:boolean }
 export interface MatchView {
   loadingDeadlineAt?:number;
