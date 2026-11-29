@@ -7,7 +7,13 @@ const players=new Map<string,HTMLAudioElement>(),frames=new Map<string,number>()
 let menuActive=false,gameId:string|null=null,resultTrack:string|null=null,resultId:string|null=null,volume=.3;
 function player(file:string){
  let audio=players.get(file);
- if(!audio){audio=new Audio(publicAsset(`/audio/phigros-4.0.1/${file}`));audio.loop=true;audio.preload='auto';audio.volume=0;players.set(file,audio);}
+ if(!audio){
+  audio=new Audio();
+  audio.crossOrigin='anonymous';
+  audio.loop=true;audio.preload='auto';audio.volume=0;
+  audio.src=publicAsset(`/audio/phigros-4.0.1/${file}`);
+  players.set(file,audio);
+ }
  return audio;
 }
 function sync(){
