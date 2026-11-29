@@ -17,11 +17,24 @@ import { MediaService } from './media';
 import {GeneratedArtworks} from './generated-artworks';
 import {LibraryService} from './library';
 import {publishEz} from './ez-cdn';
+import {originalCdnUrl} from './original-cdn';
 
 function deliverCdnArtwork(res:Response,url:string){
   res.setHeader('Cache-Control','private, no-store');
   res.vary('Accept');
   return {url};
+}
+
+async function deliverOriginal(req:AuthRequest,res:Response,key:string){
+  if(!/^[a-f0-9-]{36}\.webp$/.test(key))throw new ServiceUnavailableException('Invalid asset key');
+  if(req.headers.accept==='application/json'){
+    const url=await originalCdnUrl(key);
+    if(url)return deliverCdnArtwork(res,url);
+  }
+  const path=join(configuration().ASSET_DIR,key);
+  try{await stat(path);}catch{throw new ServiceUnavailableException('Artwork file missing');}
+  res.setHeader('Cache-Control','private, no-store');
+  return new StreamableFile(createReadStream(path),{type:'image/webp'});
 }
 
 export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -94,9 +107,7 @@ export class GameController {
   }
   @Get('matches/:id/rounds/:round/result-original') async resultOriginal(@Req() req:AuthRequest,@Res({passthrough:true}) res:Response,@Param('id') id:string,@Param('round') round:string){
     const original=await this.games.revealResultArtwork(parse(UUID,id),parse(RoundIndex,Number(round)),req.user.id);
-    if(!/^[a-f0-9-]{36}\.webp$/.test(original.key))throw new ServiceUnavailableException('Invalid asset key');
-    const path=join(configuration().ASSET_DIR,original.key);try{await stat(path);}catch{throw new ServiceUnavailableException('Artwork file missing');}
-    res.setHeader('Cache-Control','private, no-store');return new StreamableFile(createReadStream(path),{type:'image/webp'});
+    return deliverOriginal(req,res,original.key);
   }
   @Get('matches/:id/rounds/:round/result-image') async resultImage(@Req() req:AuthRequest,@Res({passthrough:true}) res:Response,@Param('id') id:string,@Param('round') round:string,@Query('view') view:unknown){
     const image=await this.games.resultImage(parse(UUID,id),parse(RoundIndex,Number(round)),req.user.id,view==='question',req.headers.accept==='application/json');
@@ -116,11 +127,7 @@ export class GameController {
   @Post('matches/:id/rounds/:round/hints/:index') hint(@Req() req: AuthRequest,@Param('id') id: string,@Param('round') round: string,@Param('index') index: string) { return this.games.hints(parse(UUID,id),req.user.id,parse(RoundIndex,Number(round)),parse(z.coerce.number().int().min(0).max(2),index)); }
   @Get('matches/:id/rounds/:round/original') async original(@Req() req: AuthRequest,@Res({passthrough:true}) res: Response,@Param('id') id: string,@Param('round') round: string) {
     const key=await this.games.originalImage(parse(UUID,id),parse(RoundIndex,Number(round)),req.user.id);
-    if(!/^[a-f0-9-]{36}\.webp$/.test(key))throw new ServiceUnavailableException('Invalid asset key');
-    const path=join(configuration().ASSET_DIR,key);
-    try{await stat(path);}catch{throw new ServiceUnavailableException('Artwork file missing');}
-    res.setHeader('Cache-Control','private, no-store');
-    return new StreamableFile(createReadStream(path),{type:'image/webp'});
+    return deliverOriginal(req,res,key);
   }
   @Get('matches/:id/rounds/:round/image') async image(@Req() req: AuthRequest,@Res({passthrough:true}) res: Response,@Param('id') id: string,@Param('round') round: string) {
     const art = await this.games.image(parse(UUID,id),parse(RoundIndex,Number(round)),req.user.id);

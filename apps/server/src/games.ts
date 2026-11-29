@@ -18,6 +18,7 @@ import {GeneratedArtworks,type ServedArtwork} from './generated-artworks';
 import {nonMainHint} from './version-hints';
 import type { RestartRoom } from './rooms';
 import {ezCdnEnabled,publishEncryptedEz,publishEz} from './ez-cdn';
+import {originalCdnUrl} from './original-cdn';
 const compressArtwork=promisify(gzip);
 const SOLO_LOADING_TIMEOUT_MS=90_000;
 const ROUND_START_DELAY_MS=3000;
@@ -784,7 +785,10 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
       FROM match_rounds r JOIN matches m ON m.id=r.match_id JOIN match_players p ON p.match_id=m.id AND p.user_id=$3
       JOIN artworks a ON a.id=r.artwork_id WHERE m.id=$1 AND r.round=$2 AND m.status IN ('finished','interrupted')`,[id,round,userId])).rows[0];
     if(!row)throw new NotFoundException('Result artwork is not available');
-    if(row.original&&!questionOnly)return {key:row.key as string,mime:row.served_mime as string} as ServedArtwork;
+    if(row.original&&!questionOnly){
+      const key=row.key as string;
+      return {key,mime:row.served_mime as string,cdnUrl:useCdn?await originalCdnUrl(key):undefined} satisfies ServedArtwork;
+    }
     const image=await this.generated.render(id,round,row as Artwork);
     return {...image,cdnUrl:useCdn&&row.difficulty==='ez'?await publishEz(image.key):undefined};
   }

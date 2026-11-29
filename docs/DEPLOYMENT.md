@@ -22,6 +22,14 @@
 
 `ACTIVE_MATCH_LIMIT` 设置单人和多人共享的同时活动对局上限，默认 100。单人首题在曲绘准备完成后有 90 秒供浏览器加载并确认。超时的对局记为中断并释放名额。
 
+### OSS 素材源站
+
+生产构建在 `--base=https://cdn.phiguess.cn/` 之外设置 `PHIGUESS_STATIC_MEDIA_BASE=https://static.phiguess.cn/`。音频、教程图片、固定教程 SVG 和特效资源通过该域名从杭州私有 OSS Bucket 回源。更新素材时，先更新 OSS 对象，再发布引用该素材的网页，覆盖原文件名时刷新对应 CDN 缓存。
+
+`originals.phiguess.cn` 回源到独立的杭州私有 OSS Bucket，使用阿里云 CDN A 型 URL 鉴权，有效期 180 秒。游戏进程通过 `PHIGUESS_ORIGINAL_CDN_FILE` 读取仅服务用户可读的 JSON 文件，字段为 `signingKey` 和已上传 WebP 文件名数组 `keys`。文件放在仓库外。对局和结算 API 先执行各自的原图权限校验，再返回短期签名链接。旧版客户端和清单外的原图保留同源读取，新增原图上传后需更新该清单并重新加载游戏进程。
+
+两个新域名使用同一张 SAN HTTPS 证书，CDN 控制面保存证书副本。切到 CDN CNAME 后使用 DNS 验证续证，将新证书同步到两个域名，并核对线上到期时间。
+
 使用同一版本的正式站和测试站共用 CDN 根路径下的静态文件、开屏曲绘和固定教程图。正式后端停服时，CDN 可从 `/opt/phiguess-cdn-public/current` 提供已核对两边一致的公开曲绘与教程图。曲库或教程生成算法变化时应同步更新这份公开素材快照。
 
 生产前端使用以下构建命令。先上传带哈希的 `assets/` 并验证 CDN，再替换主站 `index.html`。公开素材由杭州现有的静态目录提供。

@@ -18,7 +18,7 @@ export class OriginalImages{
  acquire(id:string,round:number,result=false,signal?:AbortSignal|null,refresh=false,priority:ImagePriority=0):Promise<OriginalLease>{
   const key=this.originalKey(id,round);imageDownloads.promote(key,priority);
   return this.cache.acquire(this.scope,`${id}:${round}`,ownedSignal=>imageDownloads.run(key,priority,ownedSignal,async()=>{
-   const response=await this.transport(this.resolve(id,round,result),{signal:ownedSignal,cache:refresh?'reload':'default',headers:this.token?{Authorization:`Bearer ${this.token}`}:{}});
+   const response=await fetchArtwork(this.transport,this.resolve(id,round,result),{signal:ownedSignal,cache:refresh?'reload':'default',headers:this.token?{Authorization:`Bearer ${this.token}`}:{}});
    if(!response.ok)throw new Error('Original image unavailable');return response.blob();
   }),signal,refresh);
  }

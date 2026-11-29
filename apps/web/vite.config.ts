@@ -40,24 +40,26 @@ function maintenanceFiling(): Plugin {
   };
 }
 
-function avatarCdnMetadata(): Plugin {
-  const base = process.env.PHIGUESS_AVATAR_CDN_BASE?.trim();
+function cdnMetadata(): Plugin {
+  const bases=[
+    ['phiguess-public-avatar-base',process.env.PHIGUESS_AVATAR_CDN_BASE?.trim()],
+    ['phiguess-static-media-base',process.env.PHIGUESS_STATIC_MEDIA_BASE?.trim()],
+  ];
   return {
-    name: 'phiguess-avatar-cdn',
+    name: 'phiguess-cdn-metadata',
     transformIndexHtml() {
-      if (!base) return [];
-      return [{
+      return bases.flatMap(([name,base])=>base?[{
         tag: 'meta',
-        attrs: { name: 'phiguess-public-avatar-base', content: base },
+        attrs: {name,content:base},
         injectTo: 'head',
-      }];
+      }]:[]);
     },
   };
 }
 
 export default defineConfig({
   cacheDir:resolve('node_modules/.vite-phiguess',process.env.PHIGUESS_PREVIEW_PORT||'5174'),
-  plugins: [react(), maintenanceFiling(), avatarCdnMetadata(),adminMaintenance()],
+  plugins: [react(), maintenanceFiling(), cdnMetadata(),adminMaintenance()],
   server: {
     host: '127.0.0.1', port: Number(process.env.PHIGUESS_PREVIEW_PORT || 5174), strictPort: true,
     fs:{deny:['.env','.env.*','*.{crt,pem,key,p12,pfx,cer,der}','.npmrc','.yarnrc.yml','**/.git/**',

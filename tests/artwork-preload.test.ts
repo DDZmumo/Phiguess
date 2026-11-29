@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -82,15 +82,20 @@ test('encrypted next artwork is reusable only after opening the round',{timeout:
     const failed=new ArtworkPreloader(async()=>new Response('',{status:503}));failed.preload(m.id,1,user.token);
     assert.equal(await failed.take(1,next.imageKey,new AbortController().signal),undefined);
     loader.cancel();failed.cancel();
-    const cdn=process.env.PHIGUESS_EZ_CDN;
+    const cdn=process.env.PHIGUESS_EZ_CDN,originalCdn=process.env.PHIGUESS_ORIGINAL_CDN_FILE;
     try{
       process.env.PHIGUESS_EZ_CDN='1';
+      const originals:string[]=[],signingKey='fictional-test-secret-9ef'.replaceAll('-','');
       for(const {id} of (await db.query('SELECT id FROM songs')).rows){
         const key=randomUUID()+'.webp',original=randomUUID()+'.webp';
+        originals.push(original);
         await writeFile(resolve(process.env.ASSET_DIR!,key),'EZ pixels');
         await writeFile(resolve(process.env.ASSET_DIR!,original),'Original pixels');
         await db.query("INSERT INTO artworks(id,song_id,version,difficulty,storage_key,mime,bytes,original_preview_key) VALUES($1,$2,'v','ez',$3,'image/webp',9,$4)",[randomUUID(),id,key,original]);
       }
+      const originalFile=resolve(process.env.TEST_ROOT!,'original-cdn-fixture.json');
+      await writeFile(originalFile,JSON.stringify({signingKey,keys:originals}));
+      process.env.PHIGUESS_ORIGINAL_CDN_FILE=originalFile;
       const ez=await games.createSolo(outsider.user,GameOptions.parse({difficulty:'ez',rounds:2,roundSeconds:30,healthCapacity:0}));
       clock=ez.startsAt+1;
       const options={headers:{Authorization:'Bearer '+outsider.token},redirect:'manual' as const};
@@ -100,6 +105,18 @@ test('encrypted next artwork is reusable only after opening the round',{timeout:
       assert.equal(current.status,200);assert.equal(await current.text(),'EZ pixels');
       assert.equal(pre.status,200);assert.equal(pre.headers.get('X-Artwork-Mime'),'image/webp');
       const resolved={...options,headers:{...options.headers,Accept:'application/json'}};
+      async function signedOriginal(response:Response){
+        assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'private, no-store');
+        const {url}=await response.json() as {url:string};
+        const parsed=new URL(url),[issued,nonce,uid,signature]=parsed.searchParams.get('auth_key')!.split('-');
+        assert.equal(parsed.origin,'https://originals.phiguess.cn');
+        assert(originals.includes(parsed.pathname.split('/').pop()!));
+        assert.equal(Number(issued),Math.floor(clock/1000));
+        assert.equal(signature,createHash('md5').update(`${parsed.pathname}-${issued}-${nonce}-${uid}-${signingKey}`).digest('hex'));
+        return url;
+      }
+      assert.equal((await fetch(round+'0/original',resolved)).status,403);
+      assert.equal((await fetch(round+'0/result-original',resolved)).status,404);
       const urls=[];
       for(const [path,asset] of [['0/image','ez'],['1/preload','ez-preload']] as const){
         const response=await fetch(round+path,resolved);
@@ -125,11 +142,28 @@ test('encrypted next artwork is reusable only after opening the round',{timeout:
       await games.skipRound(ez.id,outsider.user.id,0);clock+=3000;await games.tick();
       const opened=await games.snapshot(ez.id,outsider.user.id);
       assert.equal(await (await decryptPreloadedArtwork(new Uint8Array(cipher),opened.imageKey!,'image/webp')).text(),'EZ pixels');
+      const song=(await db.query('SELECT a.song_id FROM match_rounds r JOIN artworks a ON a.id=r.artwork_id WHERE r.match_id=$1 AND r.round=1',[ez.id])).rows[0]!;
+      assert.equal((await games.guess(ez.id,outsider.user.id,{round:1,requestId:randomUUID(),songId:song.song_id})).correct,true);
+      const originalUrl=await signedOriginal(await fetch(round+'1/original',resolved));
+      assert.equal((await fetch(round+'1/original',{headers:{...headers,Accept:'application/json'}})).status,403);
+      const fromCdn:typeof fetch=async(input,init)=>{
+        if(String(input)!==originalUrl)return fetch(input,init);
+        assert.equal(new Headers(init?.headers).get('Authorization'),null);
+        assert.equal(init?.credentials,'omit');
+        return new Response('Signed artwork');
+      };
+      assert.equal(await (await fetchArtwork(fromCdn,round+'1/original',{headers:options.headers})).text(),'Signed artwork');
       await games.interruptMatch(ez.id);
       assert.equal(await (await fetch(round+'0/result-image?view=question',options)).text(),'EZ pixels');
       assert.deepEqual(await (await fetch(round+'0/result-image?view=question',resolved)).json(),{url:cdnUrl});
       assert.equal(await (await fetch(round+'0/result-original',options)).text(),'Original pixels');
-    }finally{if(cdn===undefined)delete process.env.PHIGUESS_EZ_CDN;else process.env.PHIGUESS_EZ_CDN=cdn;}
+      await signedOriginal(await fetch(round+'0/result-original',resolved));
+      assert.equal(await signedOriginal(await fetch(round+'1/result-image',resolved)),originalUrl);
+      assert.equal((await fetch(round+'0/result-original',{headers:{...headers,Accept:'application/json'}})).status,404);
+    }finally{
+      if(cdn===undefined)delete process.env.PHIGUESS_EZ_CDN;else process.env.PHIGUESS_EZ_CDN=cdn;
+      if(originalCdn===undefined)delete process.env.PHIGUESS_ORIGINAL_CDN_FILE;else process.env.PHIGUESS_ORIGINAL_CDN_FILE=originalCdn;
+    }
   }finally{
     Date.now=realNow;if(app)await app.close();await db.close();process.env.DATABASE_URL=url;
     if(assetDir===undefined)delete process.env.ASSET_DIR;else process.env.ASSET_DIR=assetDir;
