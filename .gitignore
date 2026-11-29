@@ -19,6 +19,7 @@ storage/assets/
 storage/library/
 apps/web/public/library/
 apps/web/public/tutorial/
+apps/web/public/maintenance/miss.webp
 apps/web/public/reference/*
 !apps/web/public/reference/avatar.webp
 *.apk

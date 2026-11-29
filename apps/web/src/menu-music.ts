@@ -1,3 +1,4 @@
+import {publicAsset} from './public-assets';
 import {connectMusicOutput} from './audio-output';
 import type {Difficulty} from '../../../packages/contracts/src';
 const MENU='ChapterSelect0.wav',GAME='game-ambience.wav';
@@ -6,7 +7,7 @@ const players=new Map<string,HTMLAudioElement>(),frames=new Map<string,number>()
 let menuActive=false,gameId:string|null=null,resultTrack:string|null=null,resultId:string|null=null,volume=.3;
 function player(file:string){
  let audio=players.get(file);
- if(!audio){audio=new Audio(`/audio/phigros-4.0.1/${file}`);audio.loop=true;audio.preload='auto';audio.volume=0;players.set(file,audio);}
+ if(!audio){audio=new Audio(publicAsset(`/audio/phigros-4.0.1/${file}`));audio.loop=true;audio.preload='auto';audio.volume=0;players.set(file,audio);}
  return audio;
 }
 function sync(){

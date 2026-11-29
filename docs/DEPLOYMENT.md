@@ -4,7 +4,7 @@
 
 ## 当前生产环境（2026-11-11）
 
-生产站已迁移至阿里云杭州 ECS `101.37.236.207`，项目目录仍为 `/opt/phiguess`。`phiguess.cn` 和 `www.phiguess.cn` 的 A 记录指向该 IP，通过标准 443 端口提供 HTTPS；www 独立访问，不跳转主域名。`direct.phiguess.cn` 过渡入口已不再使用，证书续期仅包含主域名和 www。
+生产站已迁移至阿里云杭州 ECS `101.37.236.207`，项目目录仍为 `/opt/phiguess`。`phiguess.cn` 和 `www.phiguess.cn` 的 A 记录指向该 IP，通过标准 443 端口各自提供 HTTPS。
 
 - Nginx 模板：[phiguess.aliyun.conf](../deploy/phiguess.aliyun.conf)，安装位置 `/www/server/panel/vhost/nginx/phiguess.conf`。
 - 后端服务：`phiguess.service`，Node 位于 `/opt/phiguess-node/bin/node`，PostgreSQL 17 仅监听本机。
@@ -14,9 +14,57 @@
 
 迁移保留全部 storage 资源、头像与历史数据；切换前核对了 15 张表的记录数及内容指纹，并核对 3,053 个曲绘/原始素材文件的 SHA-256。旧机回退资料在 `/opt/phiguess-backups/aliyun-cutover-20261111/`，阿里云迁移资料在 `/root/phiguess-migration/`。恢复旧机写入前，必须先停止阿里云写入并同步最新数据库，不能直接启动旧快照。
 
+## 静态资源 CDN
+
+`cdn.phiguess.cn` 通过阿里云 CDN 中国内地节点加速。回源使用杭州 ECS 的 443 端口，Host 与 SNI 均为 `cdn.phiguess.cn`。独立 Nginx 配置允许公开文件、开屏曲绘、教程图片和玩家头像。头像更换时，URL 中的 `v` 参数随图片版本更新，CDN 缓存键保留该参数。正式对局题图、结算原图及其授权接口由杭州源站提供。
+
+使用同一版本的正式站和测试站共用 CDN 根路径下的静态文件、开屏曲绘和固定教程图。正式后端停服时，CDN 可从 `/opt/phiguess-cdn-public/current` 提供已核对两边一致的公开曲绘与教程图。曲库或教程生成算法变化时应同步更新这份公开素材快照。
+
+生产前端使用以下构建命令。先上传带哈希的 `assets/` 并验证 CDN，再替换主站 `index.html`。公开素材由杭州现有的静态目录提供。
+
+```sh
+npm run build --workspace apps/web -- --base=https://cdn.phiguess.cn/
+```
+
+源站配置见 [phiguess.cdn-origin.conf](../deploy/phiguess.cdn-origin.conf)。源站的 Let’s Encrypt 证书由现有 Certbot 定时器续期。源站续期完成后，将新证书和私钥同步至阿里云 CDN 的 HTTPS 配置，并验证节点呈现的新到期日期。[阿里云 HTTPS 证书配置](https://help.aliyun.com/zh/cdn/user-guide/faq-about-https/)
+
+## 测试站
+
+`test.phiguess.cn` 由 `phiguess-test.service` 运行，目录是 `/opt/phiguess-test`，Nginx 通过本机 3001 端口访问后端。数据库 `phiguess_test_site` 初始化时只复制曲库与曲绘索引。测试站使用独立的账号、头像、对局和生成目录，曲绘素材从杭州源站只读共享。
+
+和正式站使用同一版本时，测试前端也用 CDN 根路径构建。将 `PHIGUESS_AVATAR_CDN_BASE` 设为测试头像基址，构建时仅在测试站的 `index.html` 添加头像配置。确定两份构建的 `assets/` 文件相同后，上传一次前端静态文件。
+
+```sh
+PHIGUESS_AVATAR_CDN_BASE=https://cdn.phiguess.cn/test/ npm run build --workspace apps/web -- --base=https://cdn.phiguess.cn/
+```
+
+杭州源站的 CDN 配置引入 `/opt/phiguess-test/release/cdn-routes.conf`，为测试头像及旧测试构建提供 `/test/` 路径。测试站的结算和实时题图请求直接发往 `test.phiguess.cn`。
+
 ## 计划内重启
 
+### 管理后台
+
+本机可运行 `npm run preview:game -- --admin`，从 `http://127.0.0.1:5174/admin` 登录，账号为 `admin`，随机密码首次启动写入 `storage/preview/admin-password.txt`。加上 `--demo` 使用独立的 5184 端口和 `storage/admin-preview/` 数据库与密码文件。游戏账号和管理会话各自独立。
+
+杭州原生部署先构建前后端并发布完整 `dist/` 和 `apps/web/dist/`。在原有 systemd 服务的 `EnvironmentFile` 配置 `PHIGUESS_ADMIN_ORIGIN=https://phiguess.cn` 和 `PHIGUESS_ADMIN_PASSWORD_FILE=/etc/phiguess/admin-password`。密码文件放入随机生成的至少 16 字符口令，限制为服务用户可读；可用 `PHIGUESS_ADMIN_USER` 自定义账号名。将**现有游戏服务**的启动入口替换为 `/opt/phiguess-node/bin/node /opt/phiguess/dist/apps/server/src/admin/main.js`，在维护窗口正常重启。该入口同时管理游戏监听和后台监听，沿用原有存档恢复流程。
+
+Nginx 使用本仓库 `deploy/phiguess.aliyun.conf` 中的 `/admin`、`/maintenance/notice.json` 和维护页配置，在对外提供服务前执行配置检查。管理端仅监听回环地址 3020，域名须与配置的管理来源匹配。测试站需使用独立管理端口、密码文件和生成目录，并在其站点配置中指向对应端口和维护标记。若切换前站点还有手动设置的全站维护跳转，将入口交给新模板时应保留管理页面和 ACME 路由。
+
+管理后台显示主机 CPU、内存、运行时间、网卡收发速率、后台请求往返时间、PostgreSQL 响应和游戏内存中的活动对局。强制结束将整场比赛记为中断。维护和停服会正常关闭游戏监听并保存运行状态，后台继续工作。维护说明及停服状态保存在 `GENERATED_ASSET_DIR/admin-offline.json`；Nginx 需要对此公告文件具有读权限。恢复服务后继续原对局。关闭投票或撤销社区别名会保留提案历史，只影响社区来源和后续创建的对局。
+
 通过 `systemctl restart phiguess` 正常停止时，后端会等待已接收的请求完成，并保存仍在进行的对局和房间。重新启动后会恢复题序、判题状态与剩余时间，客户端可以通过现有的自动重连继续。恢复成功后删除临时快照。强制终止或异常退出时，尚未保存的运行状态按既有中断流程处理。
+
+管理导航中的「玩家管理」支持改名、重置注册账号密码、封禁、解封以及分别删除玩家或游客。重置密码和封禁会撤销会话。删除后释放登录名、清除身份资料和公开榜单记录，已有对局和投票使用匿名历史关联。「排行榜」允许修订公开记录的总分、隐藏或恢复展示、永久删除榜单成绩。删除后不能重新发布该场成绩，个人对局历史仍保留。
+
+「曲绘库」按歌曲和曲绘版本预览、修订画师或暂停整组曲绘参与新对局，清空画师修订可恢复导入值。「别名库」可搜索两个来源。Phi-Plugin 通过上游快照同步，管理端没有逐条写入接口；Phiguess 社区页允许修订已收录的别名，保留原投稿并检查同曲重复。提案的关闭和撤销仍在「别名提案」完成。
+
+杭州正式游戏进程限制为仅访问回环网络。在这种部署中安装并启用 `deploy/phiguess-alias-sync.socket` 及对应的 `phiguess-alias-sync@.service`，在管理进程设置 `PHIGUESS_ALIAS_SYNC_WORKER=1`。点击同步会通过仅供服务组使用的本地套接字启动同步任务，复用定时同步的锁和上游校验。
+
+## 静态维护页
+
+`/maintenance/index.html` 可由前端静态目录直接提供。公告从同目录的 `notice.json` 读入，`reason` 对应维护原因，`startsAt` 与 `estimatedRecoveryAt` 使用含时区的 ISO 8601 时间（例如 `2026-11-29T11:00:00+08:00`），页面按北京时间展示。地址带 `?preview=1` 时可预览同一份公告及续局提示的样式。正式维护中，存档完成后将 `progressSaved` 设为 `true`，页面会提示玩家可在维护结束后继续原对局。表情包放入 `apps/web/public/maintenance/miss.webp`，随前端静态资源提供。
+
+维护页页脚沿用 `apps/web/.env.production.local` 中的 `VITE_ICP_NUMBER`。生产构建生成 `dist/maintenance/filing.json`，随维护页静态资源部署。
 
 ## NAT 入口与 HTTPS
 

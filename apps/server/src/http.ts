@@ -90,8 +90,8 @@ export class GameController {
     const path=join(configuration().ASSET_DIR,original.key);try{await stat(path);}catch{throw new ServiceUnavailableException('Artwork file missing');}
     res.setHeader('Cache-Control','private, no-store');return new StreamableFile(createReadStream(path),{type:'image/webp'});
   }
-  @Get('matches/:id/rounds/:round/result-image') async resultImage(@Req() req:AuthRequest,@Res({passthrough:true}) res:Response,@Param('id') id:string,@Param('round') round:string){
-    const image=await this.games.resultImage(parse(UUID,id),parse(RoundIndex,Number(round)),req.user.id);
+  @Get('matches/:id/rounds/:round/result-image') async resultImage(@Req() req:AuthRequest,@Res({passthrough:true}) res:Response,@Param('id') id:string,@Param('round') round:string,@Query('view') view:unknown){
+    const image=await this.games.resultImage(parse(UUID,id),parse(RoundIndex,Number(round)),req.user.id,view==='question');
     if(image.body){res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'none'; sandbox");return new StreamableFile(image.body,{type:image.mime});}
     if(!/^[a-f0-9-]{36}\.(svg|webp)$/.test(image.key))throw new ServiceUnavailableException('Invalid asset key');
     const path=join(configuration().ASSET_DIR,image.key);try{await stat(path);}catch{throw new ServiceUnavailableException('Artwork file missing');}

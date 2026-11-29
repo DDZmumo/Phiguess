@@ -1,3 +1,4 @@
+import {publicAsset} from './public-assets';
 import {NoiseDomainRenderer,noiseRegions} from './noise-domain-renderer';
 import {noiseViewport} from './noise-viewport';
 const canvas=document.querySelector<HTMLCanvasElement>('#screen')!,source=document.createElement('canvas');source.width=1280;source.height=720;const c=source.getContext('2d')!;
@@ -16,7 +17,7 @@ function backdrop(){
 }
 backdrop();
 async function start(){
- const video=document.createElement('video');video.muted=true;video.playsInline=true;video.loop=true;video.preload='auto';video.src='/effects/noise-domain/hl-noise-60.mp4';
+ const video=document.createElement('video');video.muted=true;video.playsInline=true;video.loop=true;video.preload='auto';video.crossOrigin='anonymous';video.src=publicAsset('/effects/noise-domain/hl-noise-60.mp4');
  document.querySelector('#state')!.textContent='正在加载噪点素材';
  await new Promise<void>((resolve,reject)=>{
   const timeout=setTimeout(()=>finish(new Error('噪点素材加载超时，请刷新重试')),20000);
@@ -24,7 +25,7 @@ async function start(){
   function finish(error?:Error){clearTimeout(timeout);video.removeEventListener('loadeddata',loaded);video.removeEventListener('error',failed);error?reject(error):resolve();}
   video.addEventListener('loadeddata',loaded);video.addEventListener('error',failed);video.load();
  });
- const contactImage=new Image();contactImage.src='/effects/noise-domain/contact-atlas.webp';await contactImage.decode();
+ const contactImage=new Image();contactImage.crossOrigin='anonymous';contactImage.src=publicAsset('/effects/noise-domain/contact-atlas.webp');await contactImage.decode();
  const renderer=new NoiseDomainRenderer(canvas,video,contactImage,()=>{backdrop();renderer.invalidateSource();renderer.clearPointer();draw();});let seekSerial=0;
  const frameMs=1000/60;let dirty=true,lastPaint=-1,lastUi=0,forceUi=true;
  let waitingDraws:Array<()=>void>=[];

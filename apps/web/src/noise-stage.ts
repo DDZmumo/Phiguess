@@ -1,3 +1,4 @@
+import {publicAsset} from './public-assets';
 import {setNoiseMuffled} from './audio-output';
 import {NoiseDomainRenderer,type NoiseRegion} from './noise-domain-renderer';
 import {noiseViewport} from './noise-viewport';
@@ -11,7 +12,7 @@ export function subscribeNoiseHits(listener:(kind:'click'|'hover')=>void){hitLis
 let media:{video:HTMLVideoElement;ready:Promise<void>}|undefined;
 export function noiseVideo(){
  if(!media){
-  const video=document.createElement('video');video.muted=true;video.playsInline=true;video.loop=true;video.preload='auto';video.src='/effects/noise-domain/hl-noise-60.mp4';
+  const video=document.createElement('video');video.muted=true;video.playsInline=true;video.loop=true;video.preload='auto';video.crossOrigin='anonymous';video.src=publicAsset('/effects/noise-domain/hl-noise-60.mp4');
   const ready=new Promise<void>((resolve,reject)=>{video.addEventListener('loadeddata',()=>resolve(),{once:true});video.addEventListener('error',()=>reject(new Error('Noise material unavailable')),{once:true});video.load();});
   media={video,ready};
  }

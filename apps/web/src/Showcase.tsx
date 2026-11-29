@@ -1,5 +1,6 @@
 import { createContext,useContext,useEffect,useState,type ReactNode } from 'react';
 import { api } from './api';
+import { publicAsset } from './public-assets';
 const CoverContext=createContext<{id:string;url:string}|null>(null);
 export const useCover=()=>useContext(CoverContext);
 export function ShowcaseProvider({children}:{children:ReactNode}){
@@ -11,8 +12,9 @@ export function ShowcaseProvider({children}:{children:ReactNode}){
       if(!alive||!entries.length)return;
       let previous:string|null=null;try{previous=localStorage.getItem('phiguess-last-cover');}catch{}
       const options=entries.filter(e=>e.id!==previous),pool=options.length?options:entries,entry=pool[Math.floor(Math.random()*pool.length)]!;
-      const image=new Image();image.src=entry.url;await image.decode();if(!alive)return;
-      setCover(entry);try{localStorage.setItem('phiguess-last-cover',entry.id);}catch{}
+      const url=publicAsset(entry.url);
+      const image=new Image();image.src=url;await image.decode();if(!alive)return;
+      setCover({...entry,url});try{localStorage.setItem('phiguess-last-cover',entry.id);}catch{}
     }).catch(()=>{});
     return()=>{alive=false;ctrl.abort();};
   },[]);

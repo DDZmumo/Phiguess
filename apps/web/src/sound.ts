@@ -1,3 +1,4 @@
+import {publicAsset} from './public-assets';
 import {audioOutput} from './audio-output';
 export const SOUND_FILES={
  'answer.correct':'answer-correct.wav','answer.wrong':'challenge-start.wav',
@@ -17,7 +18,7 @@ function audio(){
 }
 function load(file:string){
  let pending=buffers.get(file);
- if(!pending){pending=fetch(`/audio/phigros-4.0.1/${file}`).then(r=>{if(!r.ok)throw new Error('Audio unavailable');return r.arrayBuffer();}).then(bytes=>audio().decodeAudioData(bytes)).catch(error=>{buffers.delete(file);throw error;});buffers.set(file,pending);}
+ if(!pending){pending=fetch(publicAsset(`/audio/phigros-4.0.1/${file}`)).then(r=>{if(!r.ok)throw new Error('Audio unavailable');return r.arrayBuffer();}).then(bytes=>audio().decodeAudioData(bytes)).catch(error=>{buffers.delete(file);throw error;});buffers.set(file,pending);}
  return pending;
 }
 function stopVoice(voice:typeof voices extends Set<infer V>?V:never){

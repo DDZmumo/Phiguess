@@ -1,0 +1,2 @@
+ALTER TABLE alias_proposals DROP CONSTRAINT alias_proposals_song_id_normalized_key;
+CREATE INDEX alias_proposals_song_alias ON alias_proposals(song_id,normalized);

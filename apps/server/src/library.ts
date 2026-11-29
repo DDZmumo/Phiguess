@@ -39,10 +39,11 @@ export class LibraryService {
  }
  async catalog():Promise<LibraryCatalog>{
   const [rows,metadata,updatedAt]=await Promise.all([
-   this.db.query<Row>(`SELECT s.id,s.title,s.aliases,s.composer,s.chapter,s.chapter_name,a.illustrator,a.id AS artwork_id,a.original_preview_key
-    FROM songs s LEFT JOIN LATERAL (SELECT id,illustrator,original_preview_key FROM artworks
+   this.db.query<Row & {community_aliases:string[];synced_aliases:string[]}>(`SELECT s.id,s.title,c.aliases,c.community_aliases,s.aliases AS synced_aliases,s.composer,s.chapter,s.chapter_name,COALESCE(settings.illustrator,a.illustrator) AS illustrator,a.id AS artwork_id,a.original_preview_key
+    FROM songs s JOIN song_alias_catalog c ON c.id=s.id LEFT JOIN LATERAL (SELECT id,variant,illustrator,original_preview_key FROM artworks
      WHERE song_id=s.id AND active AND difficulty='ez'
      ORDER BY (original_preview_key IS NULL),CASE variant WHEN 'default' THEN 0 WHEN 'illustration-in' THEN 1 ELSE 2 END,id LIMIT 1) a ON true
+    LEFT JOIN artwork_settings settings ON settings.song_id=s.id AND settings.variant=a.variant
     WHERE s.enabled`),this.chapterMetadata(),this.updatedAt()]);
   const songs:LibrarySong[]=rows.rows.sort((a,b)=>(metadata.get(a.id)?.order??Number.MAX_SAFE_INTEGER)-(metadata.get(b.id)?.order??Number.MAX_SAFE_INTEGER)||a.title.localeCompare(b.title)).map(row=>{
    const title=row.title.trim(),chapter=metadata.get(row.id)?.chapter??row.chapter_name??(row.chapter?`${String(row.chapter).padStart(2,'0')} 主线章节`:'其他歌曲');
@@ -52,7 +53,9 @@ export class LibraryService {
     if(toSimplifiedChinese(alias)===alias)aliases.push(alias);
     else searchAliases.push(alias);
    }
+   const community=new Set(row.community_aliases),synced=new Set(row.synced_aliases.map(a=>a.trim()));
    return {id:row.id,title,composer:row.composer??'',illustrator:row.illustrator??'',chapter,aliases,
+    ...(community.size?{communityAliases:aliases.filter(a=>community.has(a)),syncedAliases:aliases.filter(a=>synced.has(a))}:{}),
     ...(searchAliases.length?{searchAliases}:{}),image:row.artwork_id&&row.original_preview_key?`/api/showcase/${row.artwork_id}/image`:null};
   });
   const chapters:LibraryChapter[]=[];for(const song of songs){let chapter=chapters.find(c=>c.id===song.chapter);if(!chapter){const group=libraryChapterGroup(song.chapter);chapter={id:song.chapter,name:song.chapter,group,cover:group==='other'&&song.image?song.image:`/library/covers/${libraryChapterCover(song.chapter)}.webp`,count:0};chapters.push(chapter);}chapter.count++;}

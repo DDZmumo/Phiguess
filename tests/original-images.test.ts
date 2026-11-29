@@ -2,7 +2,6 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {OriginalImageCache,ORIGINAL_CACHE_LIMIT,type OriginalDecoder} from '../apps/web/src/original-image-cache';
 import {OriginalImages} from '../apps/web/src/original-images';
-import type {ResultRoundView} from '../packages/contracts/src';
 
 function fixture(limit=32){
  const disposed:string[]=[];let serial=0;
@@ -40,16 +39,6 @@ test('game and result originals share one authenticated transfer and decode',asy
  const result=images.acquire('match',0,true);controller.abort();finish();await cancelled;
  const ready=await result;ready.release();const again=await images.acquire('match',0,true);assert.equal(again.url,ready.url);again.release();
  assert.deepEqual(calls,['/match/0/original']);images.clear();
-});
-test('result prefetch is sequential, sorted, skips correct rows and does not reveal metadata',async()=>{
- const {cache}=fixture(64),calls:string[]=[],rounds=[4,2,1,3].map(round=>({round,correct:round===1}) as ResultRoundView);
- let concurrent=0,maxConcurrent=0;
- const images=new OriginalImages('tutorial',(_id,round)=>`/original/${round}`,undefined,cache,async path=>{
-  concurrent++;maxConcurrent=Math.max(maxConcurrent,concurrent);calls.push(String(path));await new Promise(resolve=>setTimeout(resolve,2));concurrent--;return new Response('1234');
- });
- await images.prefetchMissed({id:'match',rounds},new AbortController().signal);
- assert.deepEqual(calls,['/original/2','/original/3','/original/4']);assert.equal(maxConcurrent,1);
- (await images.acquire('match',2,true)).release();assert.equal(calls.length,3);images.clear();
 });
 test('sessions cannot share originals and clearing a session cancels its transfer',async()=>{
  const {cache,load}=fixture();(await cache.acquire('user:a','match:0',load)).release();

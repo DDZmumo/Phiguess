@@ -1,3 +1,4 @@
+import {publicAsset} from './public-assets';
 import {usePlayRuntime} from './play-runtime';
 import {useEffect,useRef,useState,type CSSProperties,type RefObject} from 'react';
 import {createPortal} from 'react-dom';
@@ -10,7 +11,7 @@ import {gsap} from './visual';
 import './noise-artwork.css';
 
 let atlas:Promise<HTMLImageElement>|undefined;
-export function contactAtlas(){return atlas??=(()=>{const image=new Image();image.src='/effects/noise-domain/contact-atlas.webp';return image.decode().then(()=>image);})().catch(e=>{atlas=undefined;throw e;});}
+export function contactAtlas(){return atlas??=(()=>{const image=new Image();image.crossOrigin='anonymous';image.src=publicAsset('/effects/noise-domain/contact-atlas.webp');return image.decode().then(()=>image);})().catch(e=>{atlas=undefined;throw e;});}
 interface Props{skipFlashAt?:number;src:string;alt:string;startsAt:number;deadline:number;now:number;active:boolean;solved:boolean;suspended?:boolean;image?:HTMLImageElement;showImage?:boolean;mode?:'submit'|'return';target?:RefObject<HTMLButtonElement|null>;fadeOut?:boolean;transitionStart?:{current:{startedAt:number;progress:number;update?:((progress:number)=>void)}};skew?:number;style?:CSSProperties}
 interface Particle{x:number;y:number;size:number;height:number;vx:number;vy:number;seed:number}
 

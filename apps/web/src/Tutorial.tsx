@@ -17,7 +17,8 @@ import {readTutorialRefresh,writeTutorialRefresh,clearTutorialRefresh} from './t
 import {shouldSkipTutorialHover} from './tutorial-device';
 import './tutorial.css';
 
-const targets=['.difficulty-options button[aria-label^="HD"]','.difficulty-setting-actions button','.art-zoom-trigger','.song-rail-hint','.guess-input-row input','.guess-input-row input','.round-status','.submit-answer','.submit-answer','.submit-answer','.art-frame','.challenge-return','.result-reveal-trigger','','.result-continue-nav,.result-summary-confirm',''];
+const missedResultTrigger='.result-reveal-trigger[data-reveals-missed="true"]';
+const targets=['.difficulty-options button[aria-label^="HD"]','.difficulty-setting-actions button','.art-zoom-trigger','.song-rail-hint','.guess-input-row input','.guess-input-row input','.round-status','.submit-answer','.submit-answer','.submit-answer','.art-frame','.challenge-return',missedResultTrigger,'','.result-continue-nav,.result-summary-confirm',''];
 function visibleControls(root:HTMLElement|null,selector:string){
  return root?[...root.querySelectorAll<HTMLElement>(selector)].filter(e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();return s.visibility!=='hidden'&&s.display!=='none'&&Number(s.opacity)>.1&&r.width>0&&r.left<innerWidth&&r.right>0&&r.top<innerHeight&&r.bottom>0;}):[];
 }
@@ -77,7 +78,7 @@ export function Tutorial({onComplete}:{onComplete:()=>void}){
   const allowed=()=>{
    if(screen.current?.inert||runtime.blackTransition||runtime.hintLocation||runtime.answerCorrection?.running)return [];
    if(runtime.completed)return visibleControls(screen.current,'.art-original-retry');
-   if(runtime.step===12)return [...visibleControls(screen.current,'.result-reveal-trigger').slice(0,1),...visibleControls(screen.current,'.result-image-retry')];
+   if(runtime.step===12)return [...visibleControls(screen.current,missedResultTrigger).slice(0,1),...visibleControls(screen.current,'.result-image-retry')];
    if(runtime.zoomOpen)return visibleControls(screen.current,'.art-zoom-close');
    if([4,5].includes(runtime.step)||(runtime.step===6&&runtime.aliasLesson))return visibleControls(screen.current,'.song-input input,.submit-answer');
    if([0,1,2,3,6,9,11,12].includes(runtime.step))return visibleControls(screen.current,targets[runtime.step]!).slice(0,1);

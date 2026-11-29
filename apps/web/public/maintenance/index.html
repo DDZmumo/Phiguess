@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11151e">
+  <title>网站维护中 · Phiguess</title>
+  <link rel="icon" href="/favicon.png">
+  <link rel="stylesheet" href="/maintenance/style.css">
+  <script defer src="/maintenance/notice.js"></script>
+</head>
+<body>
+  <main class="maintenance" aria-labelledby="maintenance-title">
+    <figure class="illustration" aria-hidden="true">
+      <img id="maintenance-meme" src="/maintenance/miss.webp" alt="" width="648" height="648">
+    </figure>
+
+    <h1 id="maintenance-title">
+      <span class="brand">
+        <img src="/favicon.png" alt="" width="40" height="40">
+        <span>Phiguess</span>
+      </span>
+      <span>网站维护中</span>
+    </h1>
+    <section class="reason" aria-labelledby="reason-label">
+      <h2 id="reason-label">维护原因</h2>
+      <p id="reason">正在进行计划内维护。</p>
+    </section>
+
+    <dl class="schedule">
+      <div class="schedule__item">
+        <dt>开始时间</dt>
+        <dd id="starts-at">待公布</dd>
+      </div>
+      <div class="schedule__item">
+        <dt>预计恢复时间</dt>
+        <dd id="recovers-at">待公布</dd>
+      </div>
+    </dl>
+    <p class="timezone">北京时间 UTC+8</p>
+
+    <aside class="resume-note" id="resume-note" hidden>
+      <p><span aria-hidden="true" class="resume-note__check">✓</span> <strong>进行中的对局已保存进度</strong><br>维护结束后，重新进入即可继续原对局。</p>
+    </aside>
+
+    <section class="community" aria-labelledby="community-title">
+      <h2 id="community-title">QQ 通知群</h2>
+      <div class="community-links">
+        <a id="group-number" href="https://qm.qq.com/q/59SGnXL7Ta" target="_blank" rel="noopener noreferrer" aria-label="加入 QQ 群 1138164982">1138164982</a>
+        <button id="copy-group" type="button" aria-label="复制群号">复制</button>
+      </div>
+      <p class="community-note">可以在群里等候维护消息。</p>
+      <span class="sr-only" id="copy-feedback" role="status"></span>
+    </section>
+    <div class="retry-action">
+      <a href="/" class="retry">重试访问 <span aria-hidden="true">→</span></a>
+    </div>
+    <p id="preview-label" class="preview-label" hidden>公告预览</p>
+  </main>
+
+  <footer id="filing-footer" class="page-footer" hidden>
+    <a id="filing-link" class="filing-link" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer"></a>
+  </footer>
+</body>
+</html>

@@ -15,8 +15,9 @@ import { RoomsService } from './rooms';
 import { MediaService } from './media';
 import { GeneratedArtworks } from './generated-artworks';
 import { LibraryService } from './library';
+import { AliasProposalsController } from './alias-proposals';
 
-@Module({ controllers:[PublicController,GameController], providers:[Db,AuthService,AuthGuard,CatalogService,Events,GeneratedArtworks,GamesService,RoomsService,RealtimeGateway,MediaService,LibraryService] })
+@Module({ controllers:[PublicController,GameController,AliasProposalsController], providers:[Db,AuthService,AuthGuard,CatalogService,Events,GeneratedArtworks,GamesService,RoomsService,RealtimeGateway,MediaService,LibraryService] })
 export class AppModule {}
 export function configureApp(app: INestApplication) {
   const config=configuration();

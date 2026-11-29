@@ -263,10 +263,11 @@ export class TutorialRuntime implements PlayRuntime {
   return response as T;
  };
  media:typeof fetch=async(input,init)=>{
-  const path=String(input),match=path.match(/^\/api\/matches\/(tutorial-(?:hd|at|summary))\/rounds\/(\d+)\/(image|original|result-image|result-original)$/);
+  const [path,query]=String(input).split('?');
+  const match=path?.match(/^\/api\/matches\/(tutorial-(?:hd|at|summary))\/rounds\/(\d+)\/(image|original|result-image|result-original)$/);
   if(!match)throw new Error('Teaching media cannot access a live match');
   const [,id,index,kind]=match;const saved=this.results.get(id!);
-  const original=kind!.includes('original')||(kind==='result-image'&&saved?.rounds[Number(index)]?.correct);
+  const original=kind!.includes('original')||(kind==='result-image'&&new URLSearchParams(query).get('view')!=='question'&&saved?.rounds[Number(index)]?.correct);
   const difficulty=kind==='image'?(this.hints.find(h=>h.kind==='downgrade')?.difficulty??this.view?.difficulty??'hd'):saved?.difficulty??'hd';
   const song=this.song(Number(index));
   return this.mediaCache.load(original?song.images.original:song.images[difficulty],init?.signal,init?.cache==='reload');

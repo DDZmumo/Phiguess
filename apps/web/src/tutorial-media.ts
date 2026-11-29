@@ -1,3 +1,5 @@
+import {publicAsset} from './public-assets';
+
 interface ImageTransfer{controller:AbortController;body:Promise<Blob>}
 
 /** One tutorial owns immutable image bodies across game and result views. */
@@ -13,7 +15,7 @@ export class TutorialMedia {
    const timer=setTimeout(()=>controller.abort(),this.timeout);
    entry.controller=controller;
    entry.body=(async()=>{
-    const response=await this.transport(path,{signal:controller.signal,cache:refresh?'reload':'default'});
+    const response=await this.transport(publicAsset(path),{signal:controller.signal,cache:refresh?'reload':'default'});
     if(!response.ok)throw new Error('Tutorial image unavailable');
     return response.blob();
    })().catch(error=>{if(this.images.get(path)===entry)this.images.delete(path);throw error;}).finally(()=>clearTimeout(timer));

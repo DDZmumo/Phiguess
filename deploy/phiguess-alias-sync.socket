@@ -1,0 +1,10 @@
+[Unit]
+Description=Local Phiguess admin alias sync
+[Socket]
+ListenStream=/run/phiguess-alias-sync.sock
+SocketGroup=phiguess
+SocketMode=0660
+Accept=yes
+MaxConnections=1
+[Install]
+WantedBy=sockets.target

@@ -37,8 +37,12 @@ test('result rows, statistics and protected artwork use actual played rounds',{t
   const result=await games.result(id,alice.user.id);assert.equal(result.rounds.length,3);assert.equal(result.endless,false);
   assert.deepEqual(result.rounds.map(r=>[r.title,r.score,r.correct,r.attempts,r.wrongAttempts,r.hintsUsed,r.noiseHits,r.elapsedMs]),[['Secret 0',1234,true,3,2,2,1,5000],[null,0,false,1,1,0,0,30000],[null,0,false,0,0,0,0,30000]]);
   const other=await games.result(id,bob.user.id);assert(other.rounds.every(r=>r.title===null&&r.hintsUsed===0&&r.noiseHits===0));
-  const fetchImage=(round:number,token=alice.token)=>fetch(`${base}/api/matches/${id}/rounds/${round}/result-image`,{headers:{Authorization:`Bearer ${token}`}});
+  const fetchImage=(round:number,token=alice.token,query='')=>fetch(`${base}/api/matches/${id}/rounds/${round}/result-image${query}`,{headers:{Authorization:`Bearer ${token}`}});
   assert.equal((await fetchImage(0)).headers.get('content-type'),'image/webp');assert.equal((await fetchImage(1)).headers.get('content-type'),'image/svg+xml');assert.equal((await fetchImage(0,bob.token)).headers.get('content-type'),'image/svg+xml');
+  const thumbnail=await fetchImage(0,alice.token,'?view=question');
+  assert.equal(thumbnail.headers.get('content-type'),'image/svg+xml');
+  assert.equal(thumbnail.headers.get('cache-control'),'private, no-store');
+  assert.equal((await fetchImage(0,outsider.token,'?view=question')).status,404);
   assert.equal((await fetchImage(3)).status,404);assert.equal((await fetchImage(0,outsider.token)).status,404);await assert.rejects(games.result(id,outsider.user.id));
   const revealUrl=`${base}/api/matches/${id}/rounds/1/result-reveal`;
   const revealed=await fetch(revealUrl,{headers:{Authorization:`Bearer ${alice.token}`}});assert.equal(revealed.status,200);const revealedBody=await revealed.json() as {title:string;imageUrl:string};assert.equal(revealedBody.title,'Secret 1');

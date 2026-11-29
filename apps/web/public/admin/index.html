@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b141c">
+<title>Phiguess 管理后台</title>
+<link rel="stylesheet" href="/admin/app.css">
+<script defer src="/admin/management.js"></script>
+<script defer src="/admin/app.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="brand-mark" aria-hidden="true"></span><strong>PHIGUESS</strong><small>CONTROL ROOM · 管理后台</small></div>
+  <div class="topbar-side">
+    <span id="top-status" class="status-chip" data-mode="unknown" hidden><i aria-hidden="true"></i><span></span></span>
+    <button id="logout" class="ghost" type="button" hidden><span>退出登录</span></button>
+  </div>
+</header>
+
+<main>
+  <section id="login" class="login" hidden>
+    <p class="eyebrow">ADMINISTRATOR</p>
+    <h1>管理员登录</h1>
+    <form id="login-form">
+      <label>管理员账号<input name="name" value="admin" autocomplete="username" required></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary" type="submit"><span>登录后台</span></button>
+      <p id="login-error" class="form-error" role="alert"></p>
+    </form>
+  </section>
+
+  <div id="console" hidden>
+    <nav class="tabs" aria-label="管理导航">
+      <button type="button" data-tab="overview" aria-pressed="true"><span>运行概览</span></button>
+      <button type="button" data-tab="players" aria-pressed="false"><span>玩家管理</span></button>
+      <button type="button" data-tab="scores" aria-pressed="false"><span>排行榜</span></button>
+      <button type="button" data-tab="artworks" aria-pressed="false"><span>曲绘库</span></button>
+      <button type="button" data-tab="aliasLib" aria-pressed="false"><span>别名库</span></button>
+      <button type="button" data-tab="community" aria-pressed="false"><span>别名提案<b id="open-count" hidden></b></span></button>
+      <small id="updated" class="updated"></small>
+    </nav>
+
+    <div id="overview">
+      <section id="service" class="service" data-mode="unknown" aria-labelledby="service-title">
+        <div class="service-main">
+          <p class="eyebrow" id="service-title">SERVICE / 游戏服务</p>
+          <div class="service-state"><i aria-hidden="true"></i><strong id="mode">读取中</strong></div>
+          <p id="service-meta" class="muted"></p>
+          <p id="service-note" class="service-note" hidden></p>
+        </div>
+        <div class="service-actions">
+          <p class="eyebrow">切换模式</p>
+          <div class="mode-switch" role="group" aria-label="切换游戏服务模式">
+            <button type="button" data-mode="running"><b>运行</b><small>开放游戏并恢复对局</small></button>
+            <button type="button" data-mode="maintenance"><b>维护</b><small>暂停访问，显示维护页</small></button>
+            <button type="button" data-mode="stopped"><b>停服</b><small>关闭游戏后端</small></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="metrics" id="metrics" aria-label="主机指标"></section>
+
+      <section class="panel" aria-labelledby="matches-title">
+        <div class="panel-head">
+          <h2 id="matches-title">进行中的对局 <b id="match-count" class="count">0</b></h2>
+          <div class="segmented" id="match-filter" role="group" aria-label="对局类型">
+            <button type="button" data-value="" aria-pressed="true"><span>全部</span></button>
+            <button type="button" data-value="practice" aria-pressed="false"><span>单人</span></button>
+            <button type="button" data-value="room" aria-pressed="false"><span>多人</span></button>
+          </div>
+        </div>
+        <div class="match-list" id="matches" aria-label="进行中的对局"></div>
+      </section>
+    </div>
+
+    <section id="management" class="panel" hidden aria-labelledby="management-title">
+      <div class="panel-head"><h2 id="management-title"></h2><div class="panel-tools">
+        <input id="management-search" type="search" maxlength="120" aria-label="搜索当前列表">
+        <button id="management-refresh" type="button" class="ghost"><span>刷新</span></button>
+      </div></div>
+      <div class="manage-controls"><div id="management-filters" class="segmented wide" role="group" aria-label="列表筛选"></div>
+        <div class="manage-options">
+          <label class="select-field" id="chapter-field" hidden><span>章节</span><select id="management-chapter"><option value="">全部章节</option></select></label>
+          <label class="select-field"><span>每页</span><select id="page-size"><option value="10">10 项</option><option value="24">24 项</option><option value="50">50 项</option><option value="100">100 项</option></select></label>
+          <button id="sync-aliases" type="button" class="primary" hidden><span>同步 Phi-Plugin</span></button>
+        </div></div>
+      <div class="table" id="management-table" role="table" aria-labelledby="management-title"></div>
+      <div id="management-pager" hidden>
+        <small id="page-total" class="page-total"></small>
+        <div class="pager-buttons">
+          <button type="button" class="ghost" id="first-page" aria-label="第一页"><span>«</span></button>
+          <button type="button" class="ghost" id="prev-page"><span>上一页</span></button>
+          <form id="page-jump" class="page-jump"><label>第 <input id="page-input" type="number" min="1" inputmode="numeric" aria-label="跳转到页码"> 页</label><small id="page-number"></small><button type="submit" class="ghost"><span>跳转</span></button></form>
+          <button type="button" class="ghost" id="next-page"><span>下一页</span></button>
+          <button type="button" class="ghost" id="last-page" aria-label="最后一页"><span>»</span></button>
+        </div>
+      </div>
+    </section>
+    <section id="community" hidden aria-labelledby="community-title">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 id="community-title">社区别名提案</h2>
+          <div class="panel-tools">
+            <input id="query" type="search" placeholder="搜索别名、歌曲或投稿人" aria-label="搜索提案">
+            <button id="refresh-alias" class="ghost" type="button"><span>刷新</span></button>
+          </div>
+        </div>
+        <div class="segmented wide" id="alias-filter" role="group" aria-label="提案分类">
+          <button type="button" data-value="open" aria-pressed="true"><span>投票中 <b></b></span></button>
+          <button type="button" data-value="accepted" aria-pressed="false"><span>已生效 <b></b></span></button>
+          <button type="button" data-value="expired" aria-pressed="false"><span>未通过 / 已关闭 <b></b></span></button>
+        </div>
+        <div class="table" id="aliases" role="table" aria-label="别名提案"></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<dialog id="confirm">
+  <form id="action-form">
+    <p class="eyebrow" id="action-kind">CONFIRM</p>
+    <h2 id="action-title"></h2>
+    <p id="action-detail" class="muted"></p>
+    <label id="edit-field" hidden><span></span><input id="edit-value" autocomplete="off"></label>
+    <div id="maintenance-fields" hidden>
+      <label>维护说明<input id="reason" maxlength="160" placeholder="游戏正在维护"></label>
+      <label>预计恢复时间（可选）<input id="recovery" type="datetime-local"></label>
+    </div>
+    <p id="action-error" class="form-error" role="alert"></p>
+    <div class="dialog-actions"><button type="button" id="cancel" class="ghost"><span>取消</span></button><button id="apply" class="primary" type="submit"><span>确认</span></button></div>
+  </form>
+</dialog>
+</body>
+</html>

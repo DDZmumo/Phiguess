@@ -112,6 +112,23 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
     await sql.query("UPDATE matches SET status='interrupted',finished_at=now() WHERE status='active' AND NOT (id=ANY($1::uuid[]))",[restored]);
   }
 
+  adminMatches(){
+    return [...this.matches.values()].filter(m=>m.status!=='finished').map(m=>({
+      id:m.id,mode:m.mode,room:m.roomCode??null,
+      players:m.users.map(u=>({id:u.id,name:u.name,avatarUrl:u.avatarUrl??null,accountType:u.accountType??null})),
+      difficulty:m.options.difficulty,round:m.round+1,
+      phase:m.preparing||m.awaitingReady?'loading':m.status,
+    }));
+  }
+
+  interruptMatch(id:string){
+    return this.queue.run(async()=>{
+      const match=this.matches.get(id);
+      if(!match||match.status==='finished')throw new NotFoundException('这场对局已经结束');
+      await this.finishRoom(match,Date.now(),'interrupted');
+    });
+  }
+
   async pauseForRestart() {
     if(this.timer)clearInterval(this.timer);
     await this.queue.run(async()=>undefined);
@@ -710,7 +727,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
     const settled=['finished','interrupted'].includes(rows[0].status);
     return { ...rows[0],players,published:Boolean(rows[0].published),endless:rows[0].round_count===INFINITY_ROUNDS,rounds:rounds.map(r=>({...r,imageUrl:settled?`/api/matches/${id}/rounds/${r.round}/result-image`:null})) };
   }
-  async resultImage(id:string,round:number,userId:string){
+  async resultImage(id:string,round:number,userId:string,questionOnly=false){
     const row=(await this.db.query(`SELECT a.*,
       CASE WHEN a.original_preview_key IS NOT NULL AND EXISTS(SELECT 1 FROM guesses g WHERE g.match_id=r.match_id AND g.round=r.round AND g.user_id=$3 AND g.correct)
         THEN a.original_preview_key ELSE a.storage_key END AS key,
@@ -720,13 +737,14 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
       FROM match_rounds r JOIN matches m ON m.id=r.match_id JOIN match_players p ON p.match_id=m.id AND p.user_id=$3
       JOIN artworks a ON a.id=r.artwork_id WHERE m.id=$1 AND r.round=$2 AND m.status IN ('finished','interrupted')`,[id,round,userId])).rows[0];
     if(!row)throw new NotFoundException('Result artwork is not available');
-    if(row.original)return {key:row.key as string,mime:row.served_mime as string} as ServedArtwork;
+    if(row.original&&!questionOnly)return {key:row.key as string,mime:row.served_mime as string} as ServedArtwork;
     return this.generated.render(id,round,row as Artwork);
   }
   async setResultPublication(id:string,userId:string,published:boolean){
     return this.db.transaction(async sql=>{
-      const match=(await sql.query('SELECT m.* FROM matches m JOIN match_players p ON p.match_id=m.id WHERE m.id=$1 AND p.user_id=$2 FOR UPDATE OF p',[id,userId])).rows[0];
+      const match=(await sql.query('SELECT m.*,p.leaderboard_deleted FROM matches m JOIN match_players p ON p.match_id=m.id WHERE m.id=$1 AND p.user_id=$2 FOR UPDATE OF p',[id,userId])).rows[0];
       if(!match)throw new NotFoundException('Result not available');
+      if(published&&match.leaderboard_deleted)throw new ConflictException('这条榜单成绩已删除');
       if(published&&(match.status!=='finished'||match.mode!=='practice'||match.round_count!==INFINITY_ROUNDS||!['in','at'].includes(match.difficulty)||!match.health_enabled||![20,50].includes(match.health_capacity)||match.rules_version!==RULES_VERSION))throw new ConflictException('Only completed Infinity results can be published');
       await sql.query('UPDATE match_players SET result_published=$3 WHERE match_id=$1 AND user_id=$2',[id,userId,published]);
       if(published)await sql.query(`UPDATE match_players p SET result_published=false FROM matches previous_match
@@ -763,7 +781,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
   async roomPerformances(userIds:string[],difficulty:RoomPerformanceView['difficulty']):Promise<RoomPerformanceView> {
     const best=(await this.db.query<{id:string;score:number;correct:number}>(`SELECT DISTINCT ON(p.user_id) p.user_id AS id,p.score,p.correct
       FROM match_players p JOIN matches m ON m.id=p.match_id
-      WHERE p.user_id=ANY($1::uuid[]) AND p.result_published AND m.status='finished' AND m.mode='practice'
+      WHERE p.user_id=ANY($1::uuid[]) AND p.result_published AND NOT p.leaderboard_hidden AND m.status='finished' AND m.mode='practice'
         AND m.rules_version=$3 AND m.round_count=$4 AND m.difficulty=$2 AND m.health_enabled AND m.health_capacity IN(20,50)
       ORDER BY p.user_id,p.score DESC,p.correct DESC,m.created_at DESC,m.id`,[userIds,difficulty,RULES_VERSION,INFINITY_ROUNDS])).rows;
     const byUser=new Map(best.map(({id,...result})=>[id,result]));
@@ -772,7 +790,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
   async leaderboard(options:InfinityLeaderboardOptions) {
     const entries=(await this.db.query<LeaderboardEntry>(`WITH best AS (
       SELECT DISTINCT ON(p.user_id) p.user_id,p.score,p.correct,m.id AS match_id,m.rules_version<>$5 AS "isLegacy" FROM match_players p JOIN matches m ON m.id=p.match_id
-      WHERE p.result_published AND m.status='finished' AND m.health_enabled AND m.health_capacity=$4 AND m.difficulty=$1 AND m.mode='practice' AND m.round_count=$2 AND m.round_seconds=$3
+      WHERE p.result_published AND NOT p.leaderboard_hidden AND m.status='finished' AND m.health_enabled AND m.health_capacity=$4 AND m.difficulty=$1 AND m.mode='practice' AND m.round_count=$2 AND m.round_seconds=$3
       ORDER BY p.user_id,(m.rules_version=$5) DESC,p.score DESC,p.correct DESC,m.created_at DESC,m.id
     ) SELECT '0'::text AS rank,u.id,u.name,u.password_hash IS NULL AS "isGuest",b."isLegacy",
       CASE WHEN u.avatar_key IS NOT NULL THEN '/api/users/'||u.id||'/avatar?v='||u.avatar_key END AS "avatarUrl",b.score,b.correct,

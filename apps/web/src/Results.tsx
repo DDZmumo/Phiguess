@@ -1,5 +1,4 @@
 import {usePlayRuntime,usePlayApi,usePlayMedia,usePlaySession,usePlayNavigation,useOriginalImages} from './play-runtime';
-import type {OriginalLease} from './original-image-cache';
 import {useMobileBackground} from './mobile-background';
 import {prepareResultMusic,startResultMusic,stopResultMusic} from './menu-music';
 import {playSound} from './sound';
@@ -35,6 +34,7 @@ function ResultArtwork({matchId,round,eager,onReady,onRevealed,interactive}:{mat
  const [imageError,setImageError]=useState(false),[imageRetry,setImageRetry]=useState(0);
  const [revealInfo,setRevealInfo]=useState<{title:string;imageUrl:string}|null>(()=>runtime?.resultReveal?.(round.round)??null),[revealedTitle,setRevealedTitle]=useState<string|null>(()=>runtime?.resultReveal?.(round.round)?.title??null),[busy,setBusy]=useState(false),[revealError,setRevealError]=useState(''),[scrambleFrame,setScrambleFrame]=useState(0);
  const revealRequest=useRef<AbortController|null>(null),reduce=useReducedMotion(),title=round.title??revealedTitle;
+ const canReveal=!revealInfo&&(round.correct||!title);
  useEffect(()=>{
   // Mount within two screens, then retain the image until leaving the result.
   const element=ref.current;if(!element)return;
@@ -43,7 +43,7 @@ function ResultArtwork({matchId,round,eager,onReady,onRevealed,interactive}:{mat
   const nearby=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))setVisible(true);},{root,rootMargin:`${Math.max(1,root?.clientHeight??window.innerHeight)*2}px 0px`});
   observer.observe(element);nearby.observe(element);return()=>{observer.disconnect();nearby.disconnect();};
  },[]);
- useEffect(()=>{if(inView){originals.prioritize(matchId,round.round);if(!round.correct)originals.prioritize(matchId,round.round,round.difficulty);}},[inView,originals,matchId,round.round,round.correct,round.difficulty]);
+ useEffect(()=>{if(inView)originals.prioritize(matchId,round.round,round.difficulty);},[inView,originals,matchId,round.round,round.difficulty]);
  useEffect(()=>{
   if(!inView||title||reduce)return;
   const timer=setInterval(()=>{if(!document.hidden)setScrambleFrame(frame=>(frame+1)%65536);},40);
@@ -51,11 +51,14 @@ function ResultArtwork({matchId,round,eager,onReady,onRevealed,interactive}:{mat
  },[inView,title,reduce]);
  useEffect(()=>()=>revealRequest.current?.abort(),[]);
  const originalReady=useCallback((_round:number,original:{url:string;ratio:number}|null)=>{
-  if(original&&revealInfo){playSound('panel.open');setRevealedTitle(revealInfo.title);setBusy(false);revealRequest.current=null;onRevealed(round.round);runtime?.event('result-revealed');}
- },[revealInfo,onRevealed,round.round]);
+  if(original&&revealInfo){
+   playSound('panel.open');setRevealedTitle(revealInfo.title);setBusy(false);revealRequest.current=null;
+   if(!round.correct){onRevealed(round.round);runtime?.event('result-revealed');}
+  }
+ },[revealInfo,onRevealed,round.correct,round.round,runtime]);
  const originalError=useCallback(()=>{setRevealInfo(null);setBusy(false);revealRequest.current=null;setRevealError('原图加载未完成，请点击重试。');},[]);
  async function reveal(){
-  if(!interactive||round.correct||title||busy||revealRequest.current)return;
+  if(!interactive||!canReveal||busy||revealRequest.current)return;
   const controller=new AbortController();revealRequest.current=controller;setBusy(true);setRevealError('');
   try{const result=await api<{title:string;imageUrl:string}>(`matches/${matchId}/rounds/${round.round}/result-reveal`,'GET',undefined,controller.signal);if(!controller.signal.aborted)setRevealInfo(result);}
   catch(error){if(!controller.signal.aborted){setBusy(false);revealRequest.current=null;setRevealError(errorMessage(error));}}
@@ -63,23 +66,24 @@ function ResultArtwork({matchId,round,eager,onReady,onRevealed,interactive}:{mat
  useEffect(()=>{
   if(!visible||!round.imageUrl){setImage(null);return;}
   setImageError(false);
-  const controller=new AbortController();let alive=true,url:string|undefined,lease:OriginalLease|undefined;
+  const controller=new AbortController();let alive=true,url:string|undefined;
+  const thumbnail=round.imageUrl+(round.imageUrl.includes('?')?'&':'?')+'view=question';
   void (async()=>{
-   if(round.correct){const value=await originals.acquire(matchId,round.round,true,controller.signal,imageRetry>0,loadPriority.current);if(!alive){value.release();return;}lease=value;url=value.url;}
-   else{const blob=await originals.question(matchId,round.round,round.difficulty,round.imageUrl!,fetch,controller.signal,imageRetry>0,loadPriority.current);
-    if(!alive)return;url=URL.createObjectURL(blob);
-    const picture=new Image();picture.src=url;await picture.decode();}
+   const blob=await originals.question(matchId,round.round,round.difficulty,thumbnail,fetch,controller.signal,imageRetry>0,loadPriority.current);
+   if(!alive)return;
+   url=URL.createObjectURL(blob);
+   const picture=new Image();picture.src=url;await picture.decode();
    if(alive&&url){setImage(url);onReady(round.round,url);}
   })().catch(()=>{if(alive&&!controller.signal.aborted)setImageError(true);});
-  return()=>{alive=false;controller.abort();if(lease)lease.release();else if(url)URL.revokeObjectURL(url);};
- },[round.imageUrl,round.round,round.correct,round.difficulty,matchId,visible,token,onReady,imageRetry,originals,fetch]);
+  return()=>{alive=false;controller.abort();if(url)URL.revokeObjectURL(url);};
+ },[round.imageUrl,round.round,round.difficulty,matchId,visible,token,onReady,imageRetry,originals,fetch]);
  return <div ref={ref} className="result-artwork" data-revealed={Boolean(title)}>
   {visible&&<OriginalReveal id={matchId} round={round.round} solved={Boolean(revealInfo)} originalUrl={revealInfo?.imageUrl} originalAlt="揭晓的正确曲绘" revealDelay={.45} onOriginalReady={originalReady} onOriginalError={originalError}>{image&&<img src={image} alt=""/>}</OriginalReveal>}
   <div className="result-art-shade"/>
   {visible&&!image&&imageError&&<button type="button" className="result-image-retry" onClick={()=>setImageRetry(value=>value+1)}>曲绘加载未完成，点击重试</button>}
   <span className="result-song-title" title={title??'点击曲绘揭晓曲名'}><SongName title={title} scramble={scrambleSongName(round.round+5,scrambleFrame)} animate reduce={reduce}/></span>
   <span className="result-song-level">{round.difficulty.toUpperCase()}<small>#{String(round.round+1).padStart(2,'0')}</small></span>
-  {!round.correct&&!title&&<button className="result-reveal-trigger" type="button" aria-label={`揭晓第 ${round.round+1} 首的正确曲绘和曲名`} title={busy?'正在读取原图':'点击揭晓正确曲绘和曲名'} disabled={!interactive||busy||!image} tabIndex={inView?0:-1} onClick={()=>void reveal()}/>}
+  {canReveal&&<button className="result-reveal-trigger" type="button" data-reveals-missed={!round.correct} aria-label={round.correct?`查看第 ${round.round+1} 首的原图`:`揭晓第 ${round.round+1} 首的正确曲绘和曲名`} title={busy?'正在读取原图':round.correct?'点击查看原图':'点击揭晓正确曲绘和曲名'} disabled={!interactive||busy||!image} tabIndex={inView?0:-1} onClick={()=>void reveal()}/>}
   {revealError&&<span className="result-reveal-error" role="alert">{revealError}</span>}
  </div>;
 }
@@ -91,11 +95,6 @@ export function ResultScene({result,user,onExit,onPublication,preview}:{result:M
   const generation=cacheLifetime.current.generation+1;cacheLifetime.current={generation,id:result.id,originals};
   return()=>queueMicrotask(()=>{const current=cacheLifetime.current;if(current.generation===generation||current.id!==result.id||current.originals!==originals)originals.clearMatch(result.id);});
  },[originals,result.id]);
- useEffect(()=>{
-  if(preview)return;const controller=new AbortController();let cancelled=false;
-  queueMicrotask(()=>{if(!cancelled)void originals.prefetchMissed(result,controller.signal);});
-  return()=>{cancelled=true;controller.abort();};
- },[originals,result.id,result.rounds,Boolean(preview)]);
  useEffect(()=>{if(preview)return;prepareResultMusic(result.difficulty);return()=>stopResultMusic(result.id);},[result.id,result.difficulty,Boolean(preview)]);
  const rankingRoot=useRef<HTMLDivElement>(null),multiplayer=result.mode==='room';
  const root=useRef<HTMLElement>(null),intro=useRef<Timeline|null>(null),transition=useRef<Timeline|null>(null);

@@ -1,4 +1,5 @@
 import {usePlayRuntime} from './play-runtime';
+import {publicAsset} from './public-assets';
 import {playSound} from './sound';
 import { useRef, type ReactNode } from 'react';
 import gsap from 'gsap';
@@ -34,7 +35,7 @@ export function UserChip({user:providedUser,subtitle='PHIGUESS'}:{user?:Session[
   return <div className="player-chip" aria-label="当前玩家"><div className="player-chip-avatar"><Avatar user={user}/></div><div className="player-chip-copy"><span className="player-chip-name" title={user?.name||'Guest'}>{user?.name||'Guest'}</span><small title={subtitle}>{subtitle}</small></div></div>;
 }
 export function Avatar({user}:{user?:{name:string;avatarUrl?:string|null}}) {
-  return <span className="avatar-face">{user?.avatarUrl?<img src={user.avatarUrl} alt="玩家头像"/>:<span role="img" aria-label="默认玩家头像">{user?.name?.slice(0,1)||'φ'}</span>}</span>;
+  return <span className="avatar-face">{user?.avatarUrl?<img src={publicAsset(user.avatarUrl)} alt="玩家头像"/>:<span role="img" aria-label="默认玩家头像">{user?.name?.slice(0,1)||'φ'}</span>}</span>;
 }
 export function FadeScene({children,scene}:{children:ReactNode;scene:string}) {
   const ref=useRef<HTMLDivElement>(null),reduce=useReducedMotion();

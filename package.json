@@ -18,6 +18,7 @@
     "preview:abstraction": "npm run build:server && node tools/abstraction/preview-server.mjs",
     "dev": "npm run build:server && node --env-file-if-exists=.env dist/apps/server/src/main.js",
     "start": "node --env-file-if-exists=.env dist/apps/server/src/main.js",
+    "start:admin": "node --env-file-if-exists=.env dist/apps/server/src/admin/main.js",
     "db:migrate": "npm run build:server && node --env-file-if-exists=.env dist/tools/migrate.js",
     "assets:import": "npm run build:server && node --env-file-if-exists=.env dist/tools/import-assets.js",
     "assets:retire-static": "npm run build:server && node --env-file-if-exists=.env dist/tools/migrate-dynamic-artworks.js --apply",
