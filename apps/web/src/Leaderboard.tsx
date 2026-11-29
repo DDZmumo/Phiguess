@@ -7,7 +7,11 @@ import {performanceBadgeTotals} from '../../../packages/game-core/src';
 import {PerformanceBadge} from './PerformanceBadge';
 
 type Entry={id:string;name:string;avatarUrl?:string|null;rank:string;score:number;correct:number;totalRounds:number;isGuest:boolean;isReference?:boolean;isLegacy?:boolean};
-const MAINTAINER_USER_ID='56b01172-1ecc-4973-9894-b1ce9fd6248c';
+const MAINTAINER_USER_IDS=new Set([
+  '56b01172-1ecc-4973-9894-b1ce9fd6248c',
+  '57006646-25bf-4eda-9e4f-9fea2960c912',
+  '98fa5e33-b863-40f5-a8a0-dd0fbef709e9',
+]);
 
 export function Leaderboard(){
  const session=useStore(s=>s.session),preferences=useStore(s=>s.preferences);
@@ -31,7 +35,7 @@ export function Leaderboard(){
       <Avatar user={p}/>
       <span className="rank-player-copy">
         <span className="rank-player-name" title={p.name}>{p.name}</span>
-        {p.id===MAINTAINER_USER_ID&&<small className="rank-player-maintainer">开发维护者</small>}
+        {MAINTAINER_USER_IDS.has(p.id)&&<small className="rank-player-maintainer">开发维护者</small>}
         {p.isGuest&&<small className="rank-player-guest">游客</small>}
       </span>
     </span>
