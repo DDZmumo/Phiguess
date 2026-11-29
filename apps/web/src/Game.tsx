@@ -6,6 +6,7 @@ import {prepareResultMusic,prepareGameMusic,startGameMusic,stopGameMusic} from '
 import {playSound} from './sound';
 import {createRequestId} from './request-id';
 import {ArtworkPreloader} from './artwork-preload';
+import {fetchArtwork} from './artwork-fetch';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import {createPortal} from 'react-dom';
 import { X, SkipForward, ArrowLeft } from 'lucide-react';
@@ -60,7 +61,7 @@ function Artwork({skipFlashAt,id,round,started,visible,canPreload,complete,porta
     void (async()=>{
       let blob=await preloader.take(round,imageKey,ctrl.signal);
       if(!blob){
-        const response=await fetch(`/api/matches/${id}/rounds/${round}/image`,{headers:{Authorization:`Bearer ${token}`},signal:ctrl.signal});
+        const response=await fetchArtwork((...args)=>fetch(...args),`/api/matches/${id}/rounds/${round}/image`,{headers:{Authorization:`Bearer ${token}`},signal:ctrl.signal});
         if(!response.ok)throw new Error('Image unavailable');
         blob=await response.blob();
       }
@@ -351,7 +352,7 @@ export function Game({id}:{id:string}) {
   }
   if(!match)return <section className="challenge-loading"><Back onClick={()=>go('/account')}/><p role="status">{loadError||'正在连接挑战…'}</p></section>;
   return <section className={`game-screen ${match.mode==='room'?'room-life-screen':''}`} aria-label="曲绘猜测" style={match.mode==='room'?{filter:roomFilter}:undefined}>
-    {match.mode==='room'?<RoomGameLoading waiting={Boolean(match.awaitingReady)||visualRound===null} loaded={match.loadedPlayers??0} total={match.players.length} remaining={match.loadingDeadlineAt===undefined?undefined:Math.max(0,Math.ceil((match.loadingDeadlineAt-now)/1000))} forceIn={match.loadingForceStartAt===undefined?undefined:Math.max(0,Math.ceil((match.loadingForceStartAt-now)/1000))} onForce={()=>void loadingAction()} onLeave={()=>void loadingAction(true)} failed={imageLoadFailed} host={match.hostId===session.user.id} busy={loadingActionBusy} error={error}/>:match.awaitingReady&&<div className="challenge-loading" role="status"><strong>正在加载曲绘…</strong><p>加载完成后开始挑战</p><button onClick={()=>location.reload()}>重新加载</button></div>}
+    {match.mode==='room'?<RoomGameLoading waiting={Boolean(match.awaitingReady)||visualRound===null} loaded={match.loadedPlayers??0} total={match.players.length} remaining={match.loadingDeadlineAt===undefined?undefined:Math.max(0,Math.ceil((match.loadingDeadlineAt-now)/1000))} forceIn={match.loadingForceStartAt===undefined?undefined:Math.max(0,Math.ceil((match.loadingForceStartAt-now)/1000))} onForce={()=>void loadingAction()} onLeave={()=>void loadingAction(true)} failed={imageLoadFailed} host={match.hostId===session.user.id} busy={loadingActionBusy} error={error}/>:match.awaitingReady&&<div className="challenge-loading" role="status"><strong>{imageLoadFailed?'曲绘加载失败':'正在加载曲绘…'}</strong><p>{match.loadingDeadlineAt===undefined?'加载完成后开始挑战':`剩余 ${Math.max(0,Math.ceil((match.loadingDeadlineAt-now)/1000))} 秒，超时将结束本局`}</p><button onClick={()=>location.reload()}>重新加载</button></div>}
     {capacity>0&&<><HealthBar key={id} value={health} maxValue={capacity} fullscreenFlash keepAtZero={match.mode==='room'}/><DamageFeedback health={health} persistent={roomDead}/></>}
     {background&&<div className="game-art-backdrop" style={{backgroundImage:`url("${background}")`}}/>}
     {match.mode==='room'?<RoomLiveRanking match={match} userId={session.user.id} capacity={capacity}/>:<button ref={returnButton} className={`back-button challenge-return ${abandonArmed?'abandon-armed':''} ${returnPink?'return-pink':''}`} type="button" disabled={complete||returnBusy||returnCovered} onClick={()=>void returnChallenge()} aria-label={match.difficulty==='at'?'尝试退出挑战':abandonArmed?'确认放弃挑战':'放弃挑战'} aria-expanded={abandonArmed}>

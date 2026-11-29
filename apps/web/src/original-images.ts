@@ -1,6 +1,7 @@
 import {OriginalImageCache,sharedOriginalCache,type OriginalLease} from './original-image-cache';
 import {imageDownloads,type ImagePriority} from './image-download-queue';
 import {sharedQuestionCache} from './question-image-cache';
+import {fetchArtwork} from './artwork-fetch';
 
 export class OriginalImages{
  constructor(private scope:string,private resolve:(id:string,round:number,result:boolean)=>string,private token?:string,private cache:OriginalImageCache=sharedOriginalCache,private transport:typeof fetch=(...args)=>fetch(...args)){}
@@ -10,7 +11,7 @@ export class OriginalImages{
  question(id:string,round:number,difficulty:string,url:string,transport:typeof fetch,signal:AbortSignal,refresh=false,priority:ImagePriority=0){
   const key=sharedQuestionCache.key(this.scope,id,round,difficulty);imageDownloads.promote(key,priority);
   return sharedQuestionCache.load(key,ownedSignal=>imageDownloads.run(key,priority,ownedSignal,async()=>{
-   const response=await transport(url,{signal:ownedSignal,cache:refresh?'reload':'default',headers:this.token?{Authorization:`Bearer ${this.token}`}:{}});
+   const response=await fetchArtwork(transport,url,{signal:ownedSignal,cache:refresh?'reload':'default',headers:this.token?{Authorization:`Bearer ${this.token}`}:{}});
    if(!response.ok)throw new Error('Question image unavailable');return response.blob();
   }),signal,refresh);
  }

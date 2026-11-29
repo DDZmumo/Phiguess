@@ -18,6 +18,13 @@ import {GeneratedArtworks} from './generated-artworks';
 import {LibraryService} from './library';
 import {publishEz} from './ez-cdn';
 
+function deliverCdnArtwork(req:AuthRequest,res:Response,url:string){
+  res.setHeader('Cache-Control','private, no-store');
+  res.vary('Accept');
+  if(req.headers.accept==='application/json')return {url};
+  res.status(302).setHeader('Location',url);
+}
+
 export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) throw new BadRequestException(result.error.issues.map(e=>({path:e.path,message:e.message})));
@@ -77,7 +84,7 @@ export class GameController {
   async preloadImage(@Req() req:AuthRequest,@Res({passthrough:true}) res:Response,@Param('id') id:string,@Param('round') round:string){
     const image=await this.games.preloadImage(parse(UUID,id),parse(RoundIndex,Number(round)),req.user.id);
     res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Artwork-Mime',image.mime);
-    if(image.cdnUrl){res.status(302).setHeader('Location',image.cdnUrl);return;}
+    if(image.cdnUrl)return deliverCdnArtwork(req,res,image.cdnUrl);
     return new StreamableFile(image.body,{type:'application/octet-stream'});
   }
   @Get('matches/:id/result') result(@Req() req: AuthRequest,@Param('id') id: string) { return this.games.result(parse(UUID,id),req.user.id); }
@@ -94,7 +101,7 @@ export class GameController {
   }
   @Get('matches/:id/rounds/:round/result-image') async resultImage(@Req() req:AuthRequest,@Res({passthrough:true}) res:Response,@Param('id') id:string,@Param('round') round:string,@Query('view') view:unknown){
     const image=await this.games.resultImage(parse(UUID,id),parse(RoundIndex,Number(round)),req.user.id,view==='question');
-    if(image.cdnUrl){res.status(302).setHeader('Location',image.cdnUrl);res.setHeader('Cache-Control','private, no-store');return;}
+    if(image.cdnUrl)return deliverCdnArtwork(req,res,image.cdnUrl);
     if(image.body){res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'none'; sandbox");return new StreamableFile(image.body,{type:image.mime});}
     if(!/^[a-f0-9-]{36}\.(svg|webp)$/.test(image.key))throw new ServiceUnavailableException('Invalid asset key');
     const path=join(configuration().ASSET_DIR,image.key);try{await stat(path);}catch{throw new ServiceUnavailableException('Artwork file missing');}
@@ -120,7 +127,7 @@ export class GameController {
     const art = await this.games.image(parse(UUID,id),parse(RoundIndex,Number(round)),req.user.id);
     if(art.difficulty==='ez'&&art.storage_key){
       const url=await publishEz(art.storage_key);
-      if(url){res.status(302).setHeader('Location',url);res.setHeader('Cache-Control','private, no-store');return;}
+      if(url)return deliverCdnArtwork(req,res,url);
     }
     if(art.body){res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'none'; sandbox");return new StreamableFile(art.body,{type:art.mime});}
     if (!/^[a-f0-9-]+\.(svg|webp)$/.test(art.storage_key)) throw new ServiceUnavailableException('Invalid asset key');

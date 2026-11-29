@@ -1,4 +1,5 @@
 import { gcm } from '@noble/ciphers/aes.js';
+import {fetchArtwork} from './artwork-fetch';
 
 export async function decryptPreloadedArtwork(bytes:Uint8Array,key:string,mime:string):Promise<Blob> {
   if(bytes.length<28||!['image/svg+xml','image/webp'].includes(mime))throw new Error('Invalid preloaded artwork');
@@ -16,7 +17,7 @@ export class ArtworkPreloader {
     if(this.pending?.round===round)return;
     this.cancel();
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
-    const promise=Promise.resolve().then(()=>this.fetcher(`/api/matches/${id}/rounds/${round}/preload`,{
+    const promise=Promise.resolve().then(()=>fetchArtwork(this.fetcher,`/api/matches/${id}/rounds/${round}/preload`,{
       headers:{Authorization:`Bearer ${token}`},signal:controller.signal,priority:'low',
     })).then(async response=>{
       if(!response.ok)throw new Error('Preload unavailable');

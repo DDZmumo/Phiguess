@@ -1,0 +1,6 @@
+# At http scope. Public CDN requests may only read assets or preflight EZ paths.
+map "$request_method:$uri" $phiguess_cdn_method_denied {
+    default 1;
+    "~^(GET|HEAD):" 0;
+    "~^OPTIONS:/assets/(?:ez/[a-f0-9-]{36}\.webp|ez-preload/[a-f0-9-]{36}\.bin)$" 0;
+}

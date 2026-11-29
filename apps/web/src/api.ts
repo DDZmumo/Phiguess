@@ -31,6 +31,7 @@ export function errorMessage(error:unknown):string {
     if(error.message.includes('Already in')||error.message.includes('already in an active'))return '你还有进行中的挑战，请从账号界面继续。';
     if(error.message.includes('Leave your'))return '请先退出当前房间。';
     if(error.message==='Room is full')return '房间人数已满。';
+    if(error.payload.code==='ACTIVE_MATCH_LIMIT'||error.message==='Active match limit reached')return '当前同时进行的对局已满，请稍后再试。';
     if(error.message==='Player limit cannot be less than current players')return '人数上限不能少于当前房间成员数。';
     if(error.message.includes('Hint not provided'))return '这首歌还没有配置这条提示。';
     if(error.message.includes('Round is not'))return '本题已结束或尚未开始，请等待状态更新。';

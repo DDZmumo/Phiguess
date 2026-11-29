@@ -14,6 +14,7 @@ import {GamesService} from '../apps/server/src/games';
 import {migrate} from '../tools/migrate';
 import {GameOptions} from '../packages/contracts/src';
 import {ArtworkPreloader,decryptPreloadedArtwork} from '../apps/web/src/artwork-preload';
+import {fetchArtwork} from '../apps/web/src/artwork-fetch';
 
 test('encrypted next artwork is reusable only after opening the round',{timeout:30000},async()=>{
   const admin=new Db(),url=process.env.DATABASE_URL!,assetDir=process.env.ASSET_DIR;
@@ -99,6 +100,22 @@ test('encrypted next artwork is reusable only after opening the round',{timeout:
       assert.equal(current.status,302);assert.equal(pre.status,302);
       assert.match(current.headers.get('location')!,/^https:\/\/cdn\.phiguess\.cn\/assets\/ez\//);
       assert.match(pre.headers.get('location')!,/^https:\/\/cdn\.phiguess\.cn\/assets\/ez-preload\//);
+      const resolved={...options,headers:{...options.headers,Accept:'application/json'}};
+      for(const [path,redirect] of [['0/image',current],['1/preload',pre]] as const){
+        const response=await fetch(round+path,resolved);
+        assert.equal(response.status,200);
+        assert.equal(response.headers.get('cache-control'),'private, no-store');
+        assert.deepEqual(await response.json(),{url:redirect.headers.get('location')});
+      }
+      const cdnUrl=current.headers.get('location')!;
+      const transport:typeof fetch=async(input,init)=>{
+        if(String(input)!==cdnUrl)return fetch(input,{...init,redirect:'error'});
+        assert.equal(new Headers(init?.headers).get('Authorization'),null);
+        assert.equal(init?.credentials,'omit');
+        return new Response('CDN artwork');
+      };
+      assert.equal(await (await fetchArtwork(transport,round+'0/image',{headers:options.headers})).text(),'CDN artwork');
+      assert.equal((await fetch(round+'1/image',resolved)).status,403);
       assert.equal((await fetch(round+'1/image',options)).status,403);
       const cipher=await readFile(resolve(process.env.GENERATED_ASSET_DIR!,'ez-preload',pre.headers.get('location')!.split('/').pop()!));
       await games.skipRound(ez.id,outsider.user.id,0);clock+=3000;await games.tick();
@@ -106,6 +123,7 @@ test('encrypted next artwork is reusable only after opening the round',{timeout:
       assert.equal(await (await decryptPreloadedArtwork(new Uint8Array(cipher),opened.imageKey!,'image/webp')).text(),'EZ pixels');
       await games.interruptMatch(ez.id);
       assert.equal((await fetch(round+'0/result-image?view=question',options)).status,302);
+      assert.equal((await fetch(round+'0/result-image?view=question',resolved)).status,200);
       assert.equal(await (await fetch(round+'0/result-original',options)).text(),'Original pixels');
     }finally{if(cdn===undefined)delete process.env.PHIGUESS_EZ_CDN;else process.env.PHIGUESS_EZ_CDN=cdn;}
   }finally{

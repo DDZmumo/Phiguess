@@ -12,6 +12,7 @@ export function configuration() {
     AVATAR_DIR: z.string().default('./storage/avatars'),
     GENERATED_ASSET_DIR: z.string().default('./storage/generated'),
     GENERATED_CACHE_MIB: z.coerce.number().int().min(16).max(4096).default(512),
+    ACTIVE_MATCH_LIMIT: z.coerce.number().int().min(1).default(100),
     TRUST_PROXY: z.enum(['0', '1']).default('0'),
   }).parse(process.env);
   if (env.NODE_ENV === 'production' && env.DATABASE_URL.includes('CHANGE_ME')) {

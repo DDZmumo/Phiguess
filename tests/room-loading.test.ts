@@ -26,6 +26,28 @@ test('room loading cutoff, removal and room admission',{timeout:90000},async t=>
   async function begin(endless=false,count=3){const users=await Promise.all(Array.from({length:count},(_,index)=>auth.createGuest(`Loading ${index}`)));const room=await rooms.create(users[0]!.user,RoomOptions.parse({difficulty:endless?'in':'hd',rounds:endless?0:1,roundSeconds:30,healthCapacity:20,maxPlayers:8,...(endless?{matchSeconds:120}:{})}));for(const user of users.slice(1))await rooms.join(room.code,user.user);for(const user of users)await rooms.ready(room.code,user.user.id,true);const match=await rooms.start(room.code,users[0]!.user.id,true);assert.equal(match.loadingDeadlineAt,clock+ROOM_LOADING_TIMEOUT_MS);return {users,code:room.code,match};}
   async function socket(token:string){const connection=io(base,{auth:{token},transports:['websocket'],reconnection:false});sockets.push(connection);await new Promise<void>((resolve,reject)=>{connection.once('connect',()=>resolve());connection.once('connect_error',reject);});return connection;}
   const gone=(error:any)=>error.getStatus?.()===410&&error.getResponse().code==='ROOM_LOADING_REMOVED';
+  await t.test('solo loading expires at 90 seconds and releases both capacity and the player',async()=>{
+   const previous=process.env.ACTIVE_MATCH_LIMIT;process.env.ACTIVE_MATCH_LIMIT='2';
+   const options=GameOptions.parse({difficulty:'hd',rounds:1});
+   const [a,b,c]=await Promise.all(['Waiting solo','Loaded solo','Next solo'].map(name=>auth.createGuest(name)));
+   try{
+    const pending=await games.createSolo(a!.user,options,true);
+    const loaded=await games.createSolo(b!.user,options,true);
+    assert.equal(pending.loadingDeadlineAt,clock+90_000);
+    clock+=89_999;assert.equal((await games.snapshot(pending.id,a!.user.id)).awaitingReady,true);
+    await assert.rejects(games.createSolo(c!.user,options,true),/Active match limit reached/);
+    await games.ready(loaded.id,b!.user.id);
+    clock++;
+    assert.equal((await games.ready(pending.id,a!.user.id)).status,'finished');
+    assert.equal((await db.query('SELECT status FROM matches WHERE id=$1',[pending.id])).rows[0]?.status,'interrupted');
+    assert.equal(await games.active(a!.user.id),null);
+    assert.equal((await games.snapshot(loaded.id,b!.user.id)).status,'playing');
+    const fresh=await games.createSolo(a!.user,options,true);
+    await games.interruptMatch(loaded.id);clock=fresh.loadingDeadlineAt!;
+    await games.tick();
+    assert.equal(await games.active(a!.user.id),null);
+   }finally{if(previous===undefined)delete process.env.ACTIVE_MATCH_LIMIT;else process.env.ACTIVE_MATCH_LIMIT=previous;}
+  });
   await t.test('guessing activity counts started solo and room players until their games finish',async()=>{
    const soloUser=(await auth.createGuest('Solo activity')).user;
    const lobbyUser=(await auth.createGuest('Lobby activity')).user;

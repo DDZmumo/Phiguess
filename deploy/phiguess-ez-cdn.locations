@@ -1,15 +1,29 @@
 # Include before the generic /assets/ location in the CDN origin.
 location ~ "^/assets/ez/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.webp)$" {
     alias /opt/phiguess/storage/generated/ez-cdn/$1;
-    add_header Cache-Control "public, max-age=31536000, immutable";
+    set $phiguess_ez_cache "public, max-age=31536000, immutable";
+    if ($request_method = OPTIONS) {
+        set $phiguess_ez_cache "no-store";
+        return 204;
+    }
+    add_header Cache-Control $phiguess_ez_cache;
     add_header Access-Control-Allow-Origin "*";
+    add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS";
+    add_header Access-Control-Allow-Headers "Range";
     add_header Cross-Origin-Resource-Policy "cross-origin";
 }
 location ~ "^/assets/ez-preload/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.bin)$" {
     alias /opt/phiguess/storage/generated/ez-preload/$1;
     default_type application/octet-stream;
-    add_header Cache-Control "public, max-age=600";
+    set $phiguess_ez_cache "public, max-age=600";
+    if ($request_method = OPTIONS) {
+        set $phiguess_ez_cache "no-store";
+        return 204;
+    }
+    add_header Cache-Control $phiguess_ez_cache;
     add_header Access-Control-Allow-Origin "*";
+    add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS";
+    add_header Access-Control-Allow-Headers "Range";
     add_header Cross-Origin-Resource-Policy "cross-origin";
     add_header X-Artwork-Mime "image/webp";
     add_header Access-Control-Expose-Headers "X-Artwork-Mime";

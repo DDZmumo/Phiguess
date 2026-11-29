@@ -19,6 +19,8 @@ import {nonMainHint} from './version-hints';
 import type { RestartRoom } from './rooms';
 import {ezCdnEnabled,publishEncryptedEz,publishEz} from './ez-cdn';
 const compressArtwork=promisify(gzip);
+const SOLO_LOADING_TIMEOUT_MS=90_000;
+const ROUND_START_DELAY_MS=3000;
 
 interface Match {
   rulesVersion:string;
@@ -194,10 +196,16 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy() { await this.pauseForRestart(); }
+  private assertMatchCapacity(){
+    const limit=configuration().ACTIVE_MATCH_LIMIT;
+    const active=[...this.matches.values()].filter(m=>m.status==='playing'||m.status==='reveal').length;
+    if(active>=limit)throw new ServiceUnavailableException({message:'Active match limit reached',code:'ACTIVE_MATCH_LIMIT',limit});
+  }
   async createSolo(user: User, options: GameOptions,waitForReady=false) {
     const match=await this.queue.run(async () => {
       const active = [...this.matches.values()].find(m => ['playing','reveal'].includes(m.status) && m.users.some(u => u.id === user.id));
       if (active) throw new ConflictException({ message: 'Already in an active match', matchId: active.id });
+      this.assertMatchCapacity();
       return this.create('practice',[user],options,await this.catalog.choose(options.difficulty,options.rounds,options.artworkScopes),waitForReady);
     });
     match.awaitingReady=waitForReady;return this.startPrepared(match);
@@ -205,6 +213,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
   async createRoom(users: User[], options: RoomOptions,waitForReady=false,roomCode?:string) {
     const match=await this.queue.run(async () => {
       if ([...this.matches.values()].some(m => ['playing','reveal'].includes(m.status) && users.some(u => m.users.some(p => p.id === u.id)))) throw new ConflictException('A player is already in an active match');
+      this.assertMatchCapacity();
       return this.create('room', users, options, await this.catalog.choose(options.difficulty, options.rounds,options.artworkScopes),waitForReady);
     });
     match.roomCode=roomCode;if(waitForReady)match.readyUsers=new Set();
@@ -219,7 +228,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
     if(m.preparing){
       try{m.preparedRounds=new Set();for(let round=0;round<Math.min(10,m.artworks.length);round++){if(m.status!=='playing')throw new Error('Cancelled');await this.generated.prepare(m.id,round,m.artworks[round]!,0);m.preparedRounds.add(round);}}
       catch{await this.queue.run(async()=>{m.preparing=false;m.status='finished';await this.db.query("UPDATE matches SET status='interrupted',finished_at=now() WHERE id=$1",[m.id]);});this.logger.warn('Initial artwork generation failed');throw new ServiceUnavailableException('Artwork preparation failed; please retry');}
-      await this.queue.run(async()=>{m.preparing=false;if(m.status!=='playing')throw new ConflictException('Match preparation was cancelled');m.startsAt=Date.now()+3000;m.deadline=m.startsAt+m.options.roundSeconds*1000;await this.db.query('UPDATE match_rounds SET starts_at=$2,deadline=$3 WHERE match_id=$1 AND round=0',[m.id,new Date(m.startsAt),new Date(m.deadline)]);});
+      await this.queue.run(async()=>{m.preparing=false;if(m.status!=='playing')throw new ConflictException('Match preparation was cancelled');m.startsAt=Date.now()+ROUND_START_DELAY_MS;m.deadline=m.startsAt+m.options.roundSeconds*1000;await this.db.query('UPDATE match_rounds SET starts_at=$2,deadline=$3 WHERE match_id=$1 AND round=0',[m.id,new Date(m.startsAt),new Date(m.deadline)]);});
     }
     this.warmNext(m);return this.view(m);
   }
@@ -250,6 +259,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
     return this.queue.run(async()=>{
       const m=this.shared(id,userId);
       if(m.preparing)throw new ConflictException('Artwork preparation is not complete');
+      if(await this.expireSoloLoading(m,Date.now()))return this.view(m);
       if(m.mode==='room'&&m.awaitingReady&&m.loadingDeadlineAt!==undefined&&Date.now()>=m.loadingDeadlineAt){await this.resolveRoomLoading(m,Date.now());return this.view(this.require(id,userId));}
       if(m.awaitingReady&&m.status==='playing'){
         if(m.mode==='room'){
@@ -263,7 +273,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
   }
   loadingRemovalReason(id:string,userId:string){return this.matches.get(id)?.removedUsers?.get(userId);}
   private async startLoadedMatch(m:Match,now:number){
-    m.awaitingReady=false;m.loadingDeadlineAt=undefined;m.startsAt=now+3000;m.deadline=m.startsAt+m.options.roundSeconds*1000;
+    m.awaitingReady=false;m.loadingDeadlineAt=undefined;m.startsAt=now+ROUND_START_DELAY_MS;m.deadline=m.startsAt+m.options.roundSeconds*1000;
     await this.db.query('UPDATE match_rounds SET starts_at=$2,deadline=$3 WHERE match_id=$1 AND round=0',[m.id,new Date(m.startsAt),new Date(m.deadline)]);
     if(m.mode==='room')await this.startRoomClock(m,m.startsAt);this.broadcast(m);
   }
@@ -307,8 +317,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
   private async create(mode: MatchView['mode'], users: User[], options: RoomOptions, artworks: Artwork[],waitForReady=false) {
     const capacity=options.difficulty==='in'&&options.rounds===INFINITY_ROUNDS?(options.healthCapacity===50?50:20):resolveHealthCapacity(options.difficulty,options.healthCapacity,options.healthEnabled);
     options={...options,healthEnabled:capacity>0,healthCapacity:capacity};
-    if ([...this.matches.values()].filter(m => ['playing','reveal'].includes(m.status)).length >= 100) throw new ServiceUnavailableException('Active match limit reached');
-    const startsAt = Date.now() + 3000;
+    const startsAt = Date.now() + ROUND_START_DELAY_MS;
     const m: Match = { rulesVersion:mode==='room'?ROOM_RULES_VERSION:RULES_VERSION,id: randomUUID(), mode, options, artworks, users, scores: new Map(users.map(u => [u.id,0])), answered: new Set(), round: 0,
       health:new Map(users.map(u=>[u.id,capacity])),wrongAttempts:new Map(),skipped:new Set(),awaitingReady:waitForReady,
       ...(mode==='room'?{dead:new Map(users.map(u=>[u.id,false])),survivalMs:new Map(users.map(u=>[u.id,0])),aliveSince:new Map(users.map(u=>[u.id,null]))}:{}),
@@ -392,8 +401,22 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
       await sql.query('UPDATE match_player_rounds SET closed_at=COALESCE(closed_at,LEAST(deadline,$2)) WHERE match_id=$1',[shared.id,new Date(now)]);
     });
     for(const total of totals){shared.survivalMs?.set(total.id,total.survivalMs);shared.aliveSince?.set(total.id,null);}
-    shared.status='finished';shared.touchedAt=now;for(const lane of shared.lanes?.values()??[]){lane.status='finished';lane.touchedAt=now;}
+    shared.status='finished';shared.touchedAt=now;shared.awaitingReady=false;
+    for(const lane of shared.lanes?.values()??[]){lane.status='finished';lane.touchedAt=now;lane.awaitingReady=false;}
     this.broadcast(shared);
+  }
+  private soloLoadingDeadline(match:Match){
+    if(match.mode==='practice'&&match.awaitingReady&&!match.preparing&&match.status==='playing'){
+      // startsAt is initially preparation completion plus the countdown.
+      // Deriving the cutoff also covers loading matches saved by older versions.
+      return match.startsAt-ROUND_START_DELAY_MS+SOLO_LOADING_TIMEOUT_MS;
+    }
+  }
+  private async expireSoloLoading(match:Match,now:number){
+    const deadline=this.soloLoadingDeadline(match);
+    if(deadline===undefined||now<deadline)return false;
+    await this.finishRoom(match,now,'interrupted');
+    return true;
   }
   private async restoreFinished(id:string,userId:string) {
     if(this.matches.has(id))return;
@@ -648,6 +671,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
   }
   private async advance(m:Match,now:number,forceTimeout=false){
     const shared=m.master??m;
+    if(m.mode==='practice'&&m.awaitingReady&&await this.expireSoloLoading(m,now))return;
     if(m.mode==='room'){
       if(shared.status==='finished'){m.status='finished';return;}
       if(shared.awaitingReady&&shared.loadingDeadlineAt!==undefined&&now>=shared.loadingDeadlineAt){await this.resolveRoomLoading(shared,now);return;}
@@ -700,7 +724,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
   private view(m:Match):MatchView{
     const shared=m.master??m,artwork=m.artworks[m.round]!,now=Date.now();
     return {id:m.id,mode:m.mode,returnBlocked:Boolean(m.returnBlocked),returnBlockedAt:m.returnBlockedAt,healthEnabled:Boolean(m.options.healthCapacity),healthCapacity:m.options.healthCapacity,status:shared.status==='finished'?'finished':m.status,difficulty:m.options.difficulty,round:m.round,totalRounds:m.options.rounds===INFINITY_ROUNDS?m.artworks.length:m.options.rounds,endless:m.options.rounds===INFINITY_ROUNDS,
-      awaitingReady:Boolean(m.awaitingReady),loadingDeadlineAt:shared.loadingDeadlineAt,loadingForceStartAt:shared.loadingDeadlineAt===undefined?undefined:shared.loadingDeadlineAt-ROOM_LOADING_TIMEOUT_MS+ROOM_LOADING_FORCE_START_MS,...(m.mode==='room'?{hostId:shared.users[0]?.id,roomCode:shared.roomCode}:{}),loadedPlayers:shared.readyUsers?.size??(m.awaitingReady?0:shared.users.length),matchEndsAt:shared.matchEndsAt,matchSeconds:shared.options.matchSeconds,skipped:m.users.length===1?Boolean(m.skipped?.has(m.users[0]!.id)):undefined,
+      awaitingReady:Boolean(m.awaitingReady),loadingDeadlineAt:shared.loadingDeadlineAt??this.soloLoadingDeadline(m),loadingForceStartAt:shared.loadingDeadlineAt===undefined?undefined:shared.loadingDeadlineAt-ROOM_LOADING_TIMEOUT_MS+ROOM_LOADING_FORCE_START_MS,...(m.mode==='room'?{hostId:shared.users[0]?.id,roomCode:shared.roomCode}:{}),loadedPlayers:shared.readyUsers?.size??(m.awaitingReady?0:shared.users.length),matchEndsAt:shared.matchEndsAt,matchSeconds:shared.options.matchSeconds,skipped:m.users.length===1?Boolean(m.skipped?.has(m.users[0]!.id)):undefined,
       serverNow:now,startsAt:m.startsAt,deadline:m.deadline,nextAt:m.nextAt,imageUrl:`/api/matches/${m.id}/rounds/${m.round}/image`,...(m.currentImageKey&&now>=m.startsAt?{imageKey:m.currentImageKey.toString('base64')}:{}),answer:['reveal','finished'].includes(m.status)?{id:artwork.song_id,title:artwork.title}:null,
       players:shared.users.map(user=>{const lane=shared.lanes?.get(user.id)??m,since=shared.aliveSince?.get(user.id)??null;return {...user,score:shared.scores.get(user.id)!,answered:lane.answered.has(user.id),health:shared.health.get(user.id)!,round:lane.round,skipped:Boolean(lane.skipped?.has(user.id)),...(m.mode==='room'?{dead:shared.dead?.get(user.id)??false,survivalMs:(shared.survivalMs?.get(user.id)??0)+(since===null?0:Math.max(0,Math.min(now,shared.matchEndsAt??now)-since))}:{})};}),rulesVersion:m.rulesVersion};
   }
