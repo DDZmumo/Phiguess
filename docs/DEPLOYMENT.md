@@ -26,16 +26,18 @@
 
 生产构建在 `--base=https://cdn.phiguess.cn/` 之外设置 `PHIGUESS_STATIC_MEDIA_BASE=https://static.phiguess.cn/`。音频、教程图片、固定教程 SVG 和特效资源通过该域名从杭州私有 OSS Bucket 回源。更新素材时，先更新 OSS 对象，再发布引用该素材的网页，覆盖原文件名时刷新对应 CDN 缓存。
 
+已发布的公开曲绘也使用这个 Bucket，对象路径与 `/api/showcase/<曲绘 UUID>/image` 一致，内容类型为 `image/webp`。Bucket 保持私有，CDN 回源角色对 `api/showcase/*` 有读取权限。同步时以当前 `MediaService.stream('showcase')` 允许访问的公开预览为准。上传后核对 CDN 上的对象，再更新 `/etc/phiguess-media/public-oss/*.map`。每条记录写成 `"请求键" "/OSS 对象路径";`，公开曲绘的请求键为曲绘 UUID，教程和音频等素材的请求键为请求路径。正式站和 `cdn.phiguess.cn` 仅重定向清单内的 GET 和 HEAD 请求。曲库发布后同步清单，移除已下架的对象并刷新对应缓存。升级时将 `deploy/phiguess-public-oss.redirect` 与两个 Nginx 配置一并安装，执行 `nginx -t` 后重新加载。
+
 `originals.phiguess.cn` 回源到独立的杭州私有 OSS Bucket，使用阿里云 CDN A 型 URL 鉴权，有效期 180 秒。游戏进程通过 `PHIGUESS_ORIGINAL_CDN_FILE` 读取仅服务用户可读的 JSON 文件，字段为 `signingKey` 和已上传 WebP 文件名数组 `keys`。文件放在仓库外。对局和结算 API 先执行各自的原图权限校验，再返回短期签名链接。旧版客户端和清单外的原图保留同源读取，新增原图上传后需更新该清单并重新加载游戏进程。
 
 两个新域名使用同一张 SAN HTTPS 证书，CDN 控制面保存证书副本。切到 CDN CNAME 后使用 DNS 验证续证，将新证书同步到两个域名，并核对线上到期时间。
 
 使用同一版本的正式站和测试站共用 CDN 根路径下的静态文件、开屏曲绘和固定教程图。正式后端停服时，CDN 可从 `/opt/phiguess-cdn-public/current` 提供已核对两边一致的公开曲绘与教程图。曲库或教程生成算法变化时应同步更新这份公开素材快照。
 
-生产前端使用以下构建命令。先上传带哈希的 `assets/` 并验证 CDN，再替换主站 `index.html`。公开素材由杭州现有的静态目录提供。
+生产前端使用以下构建命令。先上传带哈希的 `assets/` 并验证 CDN，再替换主站 `index.html`。前端构建文件仍由杭州 ECS 回源，素材按上面的 OSS 配置分发。
 
 ```sh
-npm run build --workspace apps/web -- --base=https://cdn.phiguess.cn/
+PHIGUESS_STATIC_MEDIA_BASE=https://static.phiguess.cn/ npm run build --workspace apps/web -- --base=https://cdn.phiguess.cn/
 ```
 
 源站配置见 [phiguess.cdn-origin.conf](../deploy/phiguess.cdn-origin.conf)。源站的 Let’s Encrypt 证书由现有 Certbot 定时器续期。源站续期完成后，将新证书和私钥同步至阿里云 CDN 的 HTTPS 配置，并验证节点呈现的新到期日期。[阿里云 HTTPS 证书配置](https://help.aliyun.com/zh/cdn/user-guide/faq-about-https/)
@@ -71,6 +73,12 @@ Nginx 使用本仓库 `deploy/phiguess.aliyun.conf` 中的 `/admin`、`/maintena
 「曲绘库」按歌曲和曲绘版本预览、修订画师或暂停整组曲绘参与新对局，清空画师修订可恢复导入值。「别名库」可搜索两个来源。Phi-Plugin 通过上游快照同步，管理端没有逐条写入接口；Phiguess 社区页允许修订已收录的别名，保留原投稿并检查同曲重复。提案的关闭和撤销仍在「别名提案」完成。
 
 杭州正式游戏进程限制为仅访问回环网络。在这种部署中安装并启用 `deploy/phiguess-alias-sync.socket` 及对应的 `phiguess-alias-sync@.service`，在管理进程设置 `PHIGUESS_ALIAS_SYNC_WORKER=1`。点击同步会通过仅供服务组使用的本地套接字启动同步任务，复用定时同步的锁和上游校验。
+
+在 `PHIGUESS_ADMIN_ACCOUNTS_FILE` 的管理员条目中设置可选 `playerId`，填写对应注册玩家的 UUID。管理员以该玩家登录正式站后，可以从「别名提案」直接通过或驳回投票中的提案。更新绑定后随服务重启生效。
+
+玩家命名和别名投稿共用内置中英文违禁词表。可以通过 `PHIGUESS_BLOCKED_TERMS_FILE` 指定 UTF-8 文件补充词条，每行一条。空行和以 `#` 开头的行会跳过。服务启动时读取词表。
+
+后台「别名提案」显示投稿人的 UUID 和提交 IP。IP 随新提案记录，旧提案仍可按玩家 UUID 处理。按玩家或 IP 封禁投稿时，会同时驳回匹配的投票中提案。投稿封禁和「玩家管理」的账号封禁支持 1 天、7 天、15 天、一个月或永久，可提前解封。月期限按北京时间的日历月计算。
 
 ## 静态维护页
 

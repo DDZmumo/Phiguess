@@ -1,11 +1,11 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req, Res, ServiceUnavailableException, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Header, Param, Post, Query, Req, Res, ServiceUnavailableException, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { GameOptions, GuestInput, LoginInput, GuessInput, InfinityLeaderboardOptions, NoiseHitInput, ReadyInput, ResultPublicationInput, RoomCode, RoomOptions, RoomPlayerInput, RoundIndex, UUID } from '../../../packages/contracts/src';
+import { GameOptions, GuestInput, LoginInput, GuessInput, InfinityLeaderboardOptions, NoiseHitInput, ReadyInput, ResultPublicationInput, RoomChatInput, RoomCode, RoomOptions, RoomPlayerInput, RoomVisibility, RoundIndex, UUID } from '../../../packages/contracts/src';
 import { AuthGuard, AuthRequest, AuthService } from './auth';
 import { CatalogService } from './catalog';
 import {APP_VERSION} from '../../../packages/contracts/src';
@@ -143,8 +143,20 @@ export class GameController {
     res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'none'; sandbox");
     return new StreamableFile(createReadStream(path),{type:art.mime});
   }
+  @Get('rooms') @Header('Cache-Control','private, no-store') roomDirectory(@Req() req:AuthRequest){return this.rooms.directory(req.user.id);}
   @Post('rooms') createRoom(@Req() req: AuthRequest,@Body() body: unknown) { return this.rooms.create(req.user,parse(RoomOptions,body)); }
   @Post('rooms/:code/join') join(@Req() req: AuthRequest,@Param('code') code: string) { return this.rooms.join(parse(RoomCode,code),req.user); }
+  @Post('rooms/listed/:id/join') joinListed(@Req() req:AuthRequest,@Param('id') id:string){return this.rooms.joinListed(parse(UUID,id),req.user);}
+  @Post('rooms/:code/visibility') roomVisibility(@Req() req:AuthRequest,@Param('code') code:string,@Body() body:unknown){
+    const {visibility}=parse(z.object({visibility:RoomVisibility}).strict(),body);
+    return this.rooms.setVisibility(parse(RoomCode,code),req.user.id,visibility);
+  }
+  @Get('rooms/:code/chat') @Header('Cache-Control','private, no-store') roomChat(@Req() req:AuthRequest,@Param('code') code:string){
+    return this.rooms.chatHistory(parse(RoomCode,code),req.user.id);
+  }
+  @Post('rooms/:code/chat') sendRoomChat(@Req() req:AuthRequest,@Param('code') code:string,@Body() body:unknown){
+    return this.rooms.sendChat(parse(RoomCode,code),req.user,parse(RoomChatInput,body));
+  }
   @Get('rooms/:code') room(@Req() req: AuthRequest,@Param('code') code: string) { return this.rooms.snapshot(parse(RoomCode,code),req.user.id); }
   @Get('rooms/:code/performances') roomPerformances(@Req() req:AuthRequest,@Param('code') code:string){return this.rooms.performances(parse(RoomCode,code),req.user.id);}
   @Post('rooms/:code/ready') ready(@Req() req: AuthRequest,@Param('code') code: string,@Body() body: unknown) { return this.rooms.ready(parse(RoomCode,code),req.user.id,parse(ReadyInput,body).ready); }

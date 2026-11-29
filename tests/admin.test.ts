@@ -2,11 +2,13 @@ import 'reflect-metadata';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {resolve} from 'node:path';
 import {Db} from '../apps/server/src/db';
+import {AuthService} from '../apps/server/src/auth';
 import {startAdmin} from '../apps/server/src/admin/main';
+import {migrate} from '../tools/migrate';
 
 async function port(){
  const server=createServer();await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
@@ -31,6 +33,11 @@ test('admin access, lifecycle, interruption and community moderation',{timeout:9
  const play=(path:string,token:string,body?:object)=>request(game+path,body,{Authorization:'Bearer '+token});
  async function ok(p:ReturnType<typeof request>){const r=await p;assert(r.status<300,JSON.stringify(r));return r.body;}
  try{
+  await migrate(db);
+  const moderator=await new AuthService(db).login('linked-player',randomUUID());
+  const linkedAccounts=resolve(process.env.TEST_ROOT!,'linked-admins.json');
+  await writeFile(linkedAccounts,JSON.stringify([{name:'linked-admin',salt:'a'.repeat(32),hash:'b'.repeat(64),playerId:moderator.user.id}]));
+  process.env.PHIGUESS_ADMIN_ACCOUNTS_FILE=linkedAccounts;
   close=await startAdmin();
   assert.equal((await admin('status')).status,401);
   assert.equal((await admin('login',{name:'admin',password:'invalid'})).status,401);
@@ -127,10 +134,15 @@ test('admin access, lifecycle, interruption and community moderation',{timeout:9
   const managed=await ok(request(game+'auth/login',{name:'managed',password:'example-password'}));
   await ok(admin('manage/players/'+managed.user.id,{name:'renamed'}));
   assert.equal((await ok(admin('manage/players?q=renamed'))).rows[0].id,managed.user.id);
-  await ok(admin('manage/players/'+managed.user.id,{suspended:true}));
+  await ok(admin('manage/players/'+managed.user.id,{suspended:true,duration:'15d'}));
+  const playerBans=await ok(admin('manage/player-bans'));
+  assert.deepEqual(playerBans.map((p:{id:string})=>p.id),[managed.user.id]);assert.ok(Date.parse(playerBans[0].expiresAt)>Date.now()+14*86_400_000);
   assert.equal((await play('me',managed.token)).status,401);
   assert.equal((await request(game+'auth/login',{name:'renamed',password:'example-password'})).status,401);
-  await ok(admin('manage/players/'+managed.user.id,{suspended:false}));
+  const suspended=(await ok(admin('manage/players?filter=suspended'))).rows.find((row:{id:string})=>row.id===managed.user.id);
+  assert(suspended.suspended&&Date.parse(suspended.suspended_until)>Date.now()+14*86_400_000);
+  await db.query("UPDATE users SET suspended_until=now()-interval '1 second' WHERE id=$1",[managed.user.id]);
+  assert.equal((await ok(admin('manage/players?filter=suspended&q='+managed.user.id))).rows.length,0);
   const login=await ok(request(game+'auth/login',{name:'renamed',password:'example-password'}));
   const reset=await ok(admin('manage/players/'+managed.user.id,{password:'new-test-password'}));
   assert.deepEqual(reset,{ok:true});assert.equal((await play('me',login.token)).status,401);
@@ -148,6 +160,99 @@ test('admin access, lifecycle, interruption and community moderation',{timeout:9
   await ok(admin('proposals/'+other.id,{action:'revoke'}));
   assert.deepEqual((await ok(play('library',a))).songs.find((s:{id:string})=>s.id===song).aliases,['upstream']);
   assert((await ok(admin('proposals'))).some((p:{moderation:string})=>p.moderation==='revoke'));
+  const approve=await ok(play('alias-proposals',b,{songId:song,alias:'直接收录'}));
+  const reject=await ok(play('alias-proposals',b,{songId:song,alias:'直接驳回'}));
+  assert.equal((await ok(play('alias-proposals/access',b))).quota.remaining,1);
+  assert.equal((await ok(play('alias-proposals/access',b))).canModerate,false);
+  assert.equal((await ok(play('alias-proposals/access',moderator.token))).canModerate,true);
+  assert.equal((await request(game+'alias-proposals/'+approve.id+'/moderate',{action:'approve'})).status,401);
+  assert.equal((await play('alias-proposals/'+approve.id+'/moderate',b,{action:'approve'})).status,403);
+  // Moderators may revoke only accepted proposals; an open one is a state conflict.
+  assert.equal((await play('alias-proposals/'+approve.id+'/moderate',moderator.token,{action:'revoke'})).status,409);
+  await ok(play('alias-proposals/'+approve.id+'/moderate',moderator.token,{action:'approve'}));
+  await ok(play('alias-proposals/'+reject.id+'/moderate',moderator.token,{action:'close'}));
+  assert.equal((await play('alias-proposals/'+reject.id+'/moderate',moderator.token,{action:'approve'})).status,409);
+  assert.equal((await play('alias-proposals/'+approve.id+'/vote',b,{choice:-1})).status,409);
+  assert.equal((await db.query('SELECT moderator_id FROM alias_moderation WHERE proposal_id=$1',[approve.id])).rows[0]!.moderator_id,moderator.user.id);
+  assert.deepEqual((await ok(play('library',b))).songs.find((s:{id:string})=>s.id===song).communityAliases,['直接收录']);
+  const reviewed=await ok(play('alias-proposals',b));
+  assert.equal(reviewed.find((p:{id:string})=>p.id===reject.id).status,'expired');
+  assert.equal(reviewed.find((p:{id:string})=>p.id===approve.id).yes,1);
+
+  const playerPending=await ok(play('alias-proposals',b,{songId:song,alias:'玩家封禁待审'}));
+  const ipPending=await ok(play('alias-proposals',c,{songId:song,alias:'同地址待审'}));
+  const secondIpPending=await ok(play('alias-proposals',a,{songId:song,alias:'同地址另一条待审'}));
+  const legacy=(await db.query(`INSERT INTO alias_proposals(song_id,author_id,alias,normalized,spellings,created_at)
+    VALUES($1,$2,'旧稿','旧稿','["旧稿"]',now()-interval '1 day') RETURNING id`,[song,users[1]!.user.id])).rows[0]!;
+  const banPath=(id:string)=>'proposals/'+id+'/submission-ban';
+  assert.equal((await admin(banPath(legacy.id),{scope:'ip',blocked:true,duration:'1d'})).status,409);
+  const recorded=(await ok(admin('proposals'))).find((p:{id:string})=>p.id===playerPending.id);
+  assert.equal(recorded.authorId,users[1]!.user.id);assert.equal(recorded.authorIp,'127.0.0.1');
+  assert.equal((await ok(play('alias-proposals',b))).find((p:{id:string})=>p.id===playerPending.id).authorIp,undefined);
+
+  assert.deepEqual(await ok(admin(banPath(playerPending.id),{scope:'player',blocked:true,duration:'7d'})),{ok:true,closed:2});
+  const denied=await play('alias-proposals',b,{songId:song,alias:'封禁后投稿'});
+  assert.equal(denied.status,403);assert.equal(denied.body.code,'ALIAS_SUBMISSION_BANNED');
+  assert(denied.body.ban.expiresAt>Date.now()+6*86_400_000);
+  assert.equal((await ok(play('alias-proposals/access',c))).ban,null);
+  await ok(play('alias-proposals/'+ipPending.id+'/vote',b,{choice:1}));
+  await ok(admin(banPath(playerPending.id),{scope:'player',blocked:false}));
+  assert.equal((await ok(play('alias-proposals/access',b))).ban,null);
+
+  assert.deepEqual(await ok(admin(banPath(ipPending.id),{scope:'ip',blocked:true,duration:'1mo'})),{ok:true,closed:2});
+  const nowReviewed=await ok(admin('proposals'));
+  assert.equal(nowReviewed.find((p:{id:string})=>p.id===approve.id).status,'accepted');
+  for(const id of [legacy.id,playerPending.id,ipPending.id,secondIpPending.id]){
+    assert.equal(nowReviewed.find((p:{id:string})=>p.id===id).status,'expired');
+  }
+  const ipBlocked=await play('alias-proposals',moderator.token,{songId:song,alias:'跨账号同 IP'});
+  assert.equal(ipBlocked.status,403);assert.equal(ipBlocked.body.code,'ALIAS_SUBMISSION_BANNED');
+  await db.query("UPDATE alias_submission_ip_bans SET expires_at=now()-interval '1 second'");
+  assert.equal((await ok(play('alias-proposals/access',moderator.token))).ban,null);
+  assert.deepEqual(await ok(admin(banPath(ipPending.id),{scope:'ip',blocked:true,duration:'permanent'})),{ok:true,closed:0});
+  assert.deepEqual((await ok(play('alias-proposals/access',moderator.token))).ban,{expiresAt:null});
+  // The ban list shows the permanent IP ban with every player who submitted from it, and lifts bans directly.
+  await ok(admin(banPath(playerPending.id),{scope:'player',blocked:true,duration:'15d'}));
+  const bans=await ok(admin('submission-bans'));
+  assert.deepEqual(bans.players.map((p:{id:string})=>p.id),[users[1]!.user.id]);
+  const ipBan=bans.ips.find((entry:{ip:string})=>entry.ip==='127.0.0.1');
+  assert.equal(ipBan.expiresAt,null);
+  const involved=ipBan.players.map((p:{id:string})=>p.id);
+  for(const user of [users[0]!,users[2]!])assert.ok(involved.includes(user.user.id));
+  assert.ok(ipBan.players.every((p:{proposals:number})=>p.proposals>0));
+  assert.equal((await admin('submission-bans/lift',{scope:'ip',target:'not-an-ip'})).status,400);
+  await ok(admin('submission-bans/lift',{scope:'player',target:users[1]!.user.id}));
+  await ok(admin('submission-bans/lift',{scope:'ip',target:'127.0.0.1'}));
+  assert.equal((await admin('submission-bans/lift',{scope:'ip',target:'127.0.0.1'})).status,404);
+  assert.deepEqual(await ok(admin('submission-bans')),{players:[],ips:[]});
+  assert.equal((await ok(play('alias-proposals/access',moderator.token))).ban,null);
+
+  await ok(admin('proposals/'+approve.id,{action:'revoke'}));
+  // Lifecycle: revoked → reopened with fresh votes → approved → voting restarted → closed → deleted.
+  const lifecycle=async()=>(await ok(admin('proposals'))).find((p:{id:string})=>p.id===approve.id);
+  assert.equal((await admin('proposals/'+approve.id,{action:'delete'})).status,200);
+  assert.equal(await lifecycle(),undefined);
+  assert.equal((await db.query<{n:number}>('SELECT count(*)::int AS n FROM alias_deleted_submissions')).rows[0]!.n,1);
+  // Insert directly: the authors in this test have already used today's submission quota.
+  const again=(await db.query<{id:string}>(`INSERT INTO alias_proposals(song_id,author_id,alias,normalized,spellings)
+    VALUES($1,$2,'重开测试','重开测试','["重开测试"]') RETURNING id`,[song,users[2]!.user.id])).rows[0]!;
+  await db.query('INSERT INTO alias_votes(proposal_id,voter_id,choice) VALUES($1,$2,1)',[again.id,users[2]!.user.id]);
+  await ok(admin('proposals/'+again.id,{action:'close'}));
+  assert.equal((await play('alias-proposals/'+again.id+'/moderate',b,{action:'reopen'})).status,403);
+  await ok(play('alias-proposals/'+again.id+'/moderate',moderator.token,{action:'reopen'}));
+  let reopened=(await ok(admin('proposals'))).find((p:{id:string})=>p.id===again.id);
+  assert.equal(reopened.status,'open');assert.equal(reopened.yes,1);assert.equal(reopened.no,0);assert.equal(reopened.moderation,null);
+  assert.ok(Date.parse(reopened.expiresAt)>Date.now()+6.9*86_400_000);
+  assert.equal((await admin('proposals/'+again.id,{action:'reopen'})).status,409);
+  await ok(play('alias-proposals/'+again.id+'/moderate',moderator.token,{action:'approve'}));
+  await ok(admin('proposals/'+again.id,{action:'reopen'}));
+  reopened=(await ok(admin('proposals'))).find((p:{id:string})=>p.id===again.id);
+  assert.equal(reopened.status,'open');assert.equal(reopened.yes,1);
+  assert.equal((await play('alias-proposals/'+again.id+'/moderate',moderator.token,{action:'delete'})).status,409);
+  await ok(play('alias-proposals/'+again.id+'/moderate',moderator.token,{action:'close'}));
+  await ok(play('alias-proposals/'+again.id+'/moderate',moderator.token,{action:'delete'}));
+  assert.equal((await ok(admin('proposals'))).find((p:{id:string})=>p.id===again.id),undefined);
+  assert.deepEqual((await ok(play('library',b))).songs.find((s:{id:string})=>s.id===song).aliases,['upstream']);
   await ok(admin('mode',{mode:'stopped'}));assert.equal((await ok(admin('status'))).mode,'stopped');
   await ok(admin('logout',{}));assert.equal((await admin('status')).status,401);
  }finally{await close?.();await db.close();for(const key of Object.keys(process.env))if(!(key in original))delete process.env[key];Object.assign(process.env,original);await owner.query('DROP SCHEMA '+schema+' CASCADE');await owner.close();}

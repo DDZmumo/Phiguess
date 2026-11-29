@@ -19,6 +19,7 @@ export async function api<T>(path:string,method='GET',body?:unknown,signal?:Abor
 export function errorMessage(error:unknown):string {
   if(error instanceof Error&&error.name==='TutorialActionError')return error.message;
   if(error instanceof ApiError) {
+    if(error.payload.code==='BLOCKED_TEXT')return error.message;
     if(error.message==='Room has already started')return '这间房间的游戏已经开始，请选择尚未开始的房间。';
     if(error.message==='Player is not in room')return '该玩家已经离开房间。';
     if(error.message==='Loading force-start is not available yet')return '加载满60秒后，房主才能强制开始。';

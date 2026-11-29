@@ -31,6 +31,17 @@
 .alias-compose-field button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .alias-compose-login{margin:10px 0 0;font:20px/1.4 PhigrosNative,sans-serif;color:#b6ccdb}
 .alias-compose-notice{margin:10px 0 0;font:16px/1.4 PhigrosNative,sans-serif;color:#ef9aa5}
+/* Daily quota: label · pips · count · reset note, all on one line under the input. */
+.alias-compose-quota{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:10px 0 0;font:16px/1.4 PhigrosNative,sans-serif;color:#d9edf8}
+.alias-compose-quota small{font:12px PhigrosLabels,PhigrosNative,sans-serif;letter-spacing:2px;color:#638ba3}
+.alias-compose-quota small:last-child{letter-spacing:0;font-family:PhigrosNative,sans-serif;color:#7499af}
+.alias-quota-pips{display:flex;gap:4px}
+.alias-quota-pips i{width:22px;height:8px;background:#ffffff1f;transform:skewX(-15deg)}
+.alias-quota-pips i[data-left=true]{background:#6baefe}
+.alias-compose-quota[data-state=exhausted]>span:not(.alias-quota-pips){color:#ffc2c9}
+/* Exhausted quota and submission bans reuse the shared warning bar. */
+.alias-compose-quota[data-state=banned]{width:fit-content;gap:.7em;padding:.5em 1.2em .5em .7em;color:#fff;background:linear-gradient(90deg,#2a0d15f0,#0d121800);border-left:3px solid #ef7584}
+.alias-compose-quota[data-state=banned]::before{content:'!';flex:none;display:grid;place-items:center;width:1.7em;height:1.25em;background:#ef7584;color:#1b0a0e;font:700 .9em/1 Saira,sans-serif;transform:skewX(-15deg)}
 .alias-compose-rules{display:grid;grid-template-columns:.7fr 1.3fr 1fr;margin:18px 0 0;padding-top:14px;border-top:1px dashed #99bbcd33}
 .alias-compose-rules>div{min-width:0;padding:0 20px;border-right:1px solid #96c0d226}
 .alias-compose-rules>div:first-child{padding-left:0}.alias-compose-rules>div:last-child{border:0}
@@ -89,6 +100,38 @@ button.proposal-vote[aria-pressed=true]{background:#e3edf3;color:#10202b}
 button.proposal-vote[aria-pressed=true]::before{opacity:1;height:4px}
 button.proposal-vote:disabled{cursor:progress}
 button.proposal-vote:focus-visible{outline:2px solid #fff;outline-offset:-2px}
+/* Moderator review: on hover "√ 通过" unfolds out of the card's left edge and "× 驳回" out of its right edge.
+   The blocks share the vote blocks' shape — coloured top bar, small label above a large glyph. */
+.proposal-list[data-moderator=true]{--review-width:86px;--review-gap:4px;width:min(98%,calc(850px + 2 * (var(--review-width) + var(--review-gap))))}
+.proposal-list[data-moderator=true] .proposal-list-content{padding-inline:calc(22px + var(--review-width) + var(--review-gap))}
+.proposal-card:has(.proposal-review){position:relative}
+.proposal-review{display:contents}
+.proposal-review-button{position:absolute;inset-block:0;width:var(--review-width);padding:0;border:0;background:var(--review-bg);color:#fff;cursor:pointer}
+.proposal-review-button::before{content:'';position:absolute;left:0;right:0;top:0;height:3px;background:var(--review-accent)}
+.proposal-review-button[data-side=left]{right:calc(100% + var(--review-gap))}
+.proposal-review-button[data-side=right]{left:calc(100% + var(--review-gap))}
+.proposal-review-button[data-action=approve]{--review-accent:var(--yes);--review-bg:linear-gradient(180deg,#1d3f5cf2,#0d1e2cf2)}
+.proposal-review-button[data-action=reopen]{--review-accent:#f2b45c;--review-bg:linear-gradient(180deg,#4a3818f2,#1e160af2)}
+.proposal-review-button:is([data-action=close],[data-action=revoke],[data-action=delete]){--review-accent:var(--no);--review-bg:linear-gradient(180deg,#4f2533f2,#200d14f2)}
+.proposal-review-button[data-armed=true]{background:var(--no)}
+.proposal-review-button[data-armed=true] span,.proposal-review-button[data-armed=true] .proposal-review-icon{color:#1b0a0e}
+.proposal-review-button span{display:grid;align-content:center;justify-items:center;gap:2px;height:100%;transform:skewX(15deg);font:13px PhigrosNative,sans-serif;color:#ffffffc0}
+.proposal-review-icon{order:2;width:30px;height:30px;color:#fff}
+.proposal-review-button:hover:not(:disabled){background:var(--review-accent)}
+.proposal-review-button:hover:not(:disabled) span,.proposal-review-button:hover:not(:disabled) .proposal-review-icon{color:#0f1a24}
+.proposal-review-button:focus-visible{outline:2px solid #fff;outline-offset:-4px}
+.proposal-review-button:disabled{opacity:.55;cursor:progress}
+@media(min-width:751px) and (hover:hover) and (pointer:fine){
+  /* Clip from the card side so each block appears to slide out from underneath the card. */
+  .proposal-review-button{pointer-events:none;transition:clip-path 220ms cubic-bezier(.2,.8,.2,1),background-color .12s linear}
+  .proposal-review-button[data-side=left]{clip-path:inset(0 0 0 100%)}
+  .proposal-review-button[data-side=right]{clip-path:inset(0 100% 0 0)}
+  .proposal-review-button span{opacity:0;transition:opacity 140ms ease}
+  .proposal-card:hover .proposal-review-button,.proposal-card:focus-within .proposal-review-button{clip-path:inset(0);pointer-events:auto}
+  .proposal-card:hover .proposal-review-button span,.proposal-card:focus-within .proposal-review-button span{opacity:1;transition-delay:80ms}
+  .reduced-motion .proposal-review-button,.reduced-motion .proposal-review-button span{transition:none}
+  @media(prefers-reduced-motion:reduce){.proposal-review-button,.proposal-review-button span{transition:none}}
+}
 @media(max-width:750px){
   .proposal-list{width:96%}.proposal-list-content{padding:6px 14px}
   .proposal-card{grid-template-columns:minmax(0,24%) minmax(0,1fr) auto;height:96px}
@@ -96,5 +139,80 @@ button.proposal-vote:focus-visible{outline:2px solid #fff;outline-offset:-2px}
   .proposal-info{padding:0 18px 0 26px;gap:3px}
   .proposal-info strong{font-size:22px}
   .proposal-vote{width:60px}.proposal-vote b{font-size:24px}.proposal-vote small{font-size:11px}
+  .proposal-list[data-moderator=true] .proposal-list-content{padding-inline:14px}
+  .proposal-card:has(.proposal-review){height:auto;grid-template-rows:96px 44px}
+  .proposal-review{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:4px}
+  .proposal-review-button{position:static;width:auto;border-top-width:2px}
+  .proposal-review-button span{display:flex;justify-content:center;align-items:center;gap:8px}
+  .proposal-review-icon{order:0;width:22px;height:22px}
+  .proposal-review-button span{font-size:14px}
 }
 @media(prefers-reduced-motion:reduce){.proposal-card,.proposal-vote,.proposal-meter i{transition:none}}
+
+/* Submission notice: Phigros-style full-width band that unfolds from the screen's centre line. */
+.alias-notice{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:transparent;color:#fff;overflow:hidden;font-family:PhigrosNative,sans-serif}
+.alias-notice[open]{display:grid;align-items:center}
+.alias-notice::backdrop{background:#000000b8;backdrop-filter:blur(6px);animation:alias-notice-fade .3s ease both}
+.alias-notice-band{position:relative;width:100%;max-height:100dvh;overflow:auto;scrollbar-width:none;background:linear-gradient(90deg,#000000eb,#0a141df2 50%,#000000eb);border-block:2px solid #fff;box-shadow:0 0 80px #000d;transform-origin:center;animation:alias-notice-band-in .4s cubic-bezier(.2,.8,.2,1) both}
+.alias-notice-band::before{content:'';position:absolute;inset:6px 0;border-block:1px solid #ffffff24;pointer-events:none}
+.alias-notice-inner{width:min(1120px,90vw);margin:auto;padding:34px 0 28px;animation:alias-notice-fade .3s .16s both}
+.alias-notice-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px 40px;flex-wrap:wrap;padding-bottom:16px;border-bottom:1px solid #ffffff40}
+.alias-notice-eyebrow{margin:0 0 4px;font:400 13px Saira,sans-serif;letter-spacing:.32em;color:#a8b0bc}
+.alias-notice-head h2{margin:0;font:400 48px/1.1 PhigrosNative,sans-serif;letter-spacing:.04em}
+.alias-notice-target{display:flex;gap:34px;margin:0;min-width:0}
+.alias-notice-target>div{min-width:0}
+.alias-notice-target dt{font-size:13px;color:#a8b0bc}
+.alias-notice-target dd{margin:2px 0 0;font-size:26px;line-height:1.25;max-width:min(420px,40vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.alias-notice-rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 44px;margin:24px 0 26px;padding:0;list-style:none}
+.alias-notice-rules li{display:flex;gap:16px;align-items:flex-start;animation:alias-notice-item .42s calc(.2s + var(--i) * .05s) cubic-bezier(.2,.8,.2,1) both}
+.alias-notice-index{flex:none;display:grid;place-items:center;width:48px;height:30px;margin-top:2px;background:#fff;color:#0b1218;font:600 17px Saira,sans-serif;transform:skewX(-15deg)}
+.alias-notice-rules strong{display:block;font-size:21px;font-weight:400;line-height:1.3}
+.alias-notice-rules p{margin:5px 0 0;font-size:15px;line-height:1.6;color:#c6d3df}
+.alias-notice-actions{display:flex;align-items:center;justify-content:space-between;gap:16px 30px;flex-wrap:wrap;padding-top:18px;border-top:1px solid #ffffff40}
+.alias-notice-actions p{margin:0;font-size:14px;color:#a8b0bc}
+.alias-notice-actions>div{display:flex;gap:12px;margin-left:auto}
+.alias-notice-actions button{min-width:176px;height:50px;padding:0 26px;transform:skewX(-15deg);font:400 20px PhigrosNative,sans-serif;cursor:pointer;transition:background-color .12s linear,color .12s linear,opacity .12s linear}
+.alias-notice-actions button>span{display:inline-block;transform:skewX(15deg)}
+.alias-notice-cancel{background:#ffffff0d;color:#fff;border:1px solid #ffffffb3}
+.alias-notice-cancel:hover:not(:disabled){background:#ffffff26}
+.alias-notice-confirm{background:#fff;color:#0b1218;border:1px solid #fff}
+.alias-notice-confirm:hover:not(:disabled){background:#dcecf4}
+.alias-notice-actions button:disabled{opacity:.45;cursor:progress}
+.alias-notice-actions button:focus-visible{outline:2px solid #fff;outline-offset:4px}
+.alias-notice[data-closing=true] .alias-notice-band{animation:alias-notice-band-out .26s cubic-bezier(.5,0,.8,.4) both}
+.alias-notice[data-closing=true]::backdrop{animation:alias-notice-fade-out .26s ease both}
+.alias-notice[data-reduced=true] *,.alias-notice[data-reduced=true]::backdrop{animation:none!important;transition:none!important}
+@keyframes alias-notice-fade{from{opacity:0}}
+@keyframes alias-notice-fade-out{to{opacity:0}}
+@keyframes alias-notice-band-in{from{transform:scaleY(0);opacity:.4}}
+@keyframes alias-notice-band-out{to{transform:scaleY(0);opacity:0}}
+@keyframes alias-notice-item{from{opacity:0;transform:translateX(-18px)}}
+/* Phones are played in landscape, so keep the two columns but tighten the type. */
+@media(max-height:560px),(max-width:760px){
+  .alias-notice-inner{padding:18px 0 16px}
+  .alias-notice-head{padding-bottom:10px}
+  .alias-notice-head h2{font-size:32px}
+  .alias-notice-target dd{font-size:19px}
+  .alias-notice-rules{gap:10px 26px;margin:14px 0 16px}
+  .alias-notice-rules strong{font-size:16px}
+  .alias-notice-rules p{font-size:12.5px;line-height:1.45;margin-top:2px}
+  .alias-notice-index{width:38px;height:24px;font-size:14px}
+  .alias-notice-actions{padding-top:12px}
+  .alias-notice-actions button{min-width:132px;height:40px;font-size:16px}
+}
+@media(max-width:560px){.alias-notice-rules{grid-template-columns:1fr}}
+@media(max-height:430px){
+  .alias-notice-inner{width:min(1120px,94vw);padding:10px 0 10px}
+  .alias-notice-eyebrow{font-size:10px;margin-bottom:0}
+  .alias-notice-head{padding-bottom:6px}
+  .alias-notice-head h2{font-size:26px}
+  .alias-notice-target dt{font-size:11px}.alias-notice-target dd{font-size:16px}
+  .alias-notice-rules{gap:6px 22px;margin:8px 0 10px}
+  .alias-notice-rules li{gap:10px}
+  .alias-notice-rules strong{font-size:14px}
+  .alias-notice-rules p{font-size:11.5px;line-height:1.4}
+  .alias-notice-index{width:32px;height:20px;font-size:12px}
+  .alias-notice-actions{padding-top:8px}
+  .alias-notice-actions p{font-size:11.5px}
+  .alias-notice-actions button{min-width:116px;height:34px;font-size:15px}
+}

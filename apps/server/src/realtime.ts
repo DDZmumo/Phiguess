@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ConnectedSocket, MessageBody, OnGatewayConnection, OnGatewayInit, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { z } from 'zod';
-import { MatchView, RoomCode, RoomView, UUID } from '../../../packages/contracts/src';
+import { MatchView, RoomChatEvent, RoomCode, RoomView, UUID } from '../../../packages/contracts/src';
 import { AuthService, User } from './auth';
 import { configuration } from './config';
 import {isAllowedOrigin} from './origins';
@@ -23,6 +23,12 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnMo
       if (socket.rooms.has(`room:${view.code}`) && !view.players.some(p=>p.id===socket.data.user?.id)) socket.leave(`room:${view.code}`);
     }
     this.server.to(`room:${view.code}`).emit('room:state',view);
+  };
+  private onChat=(event:RoomChatEvent,memberIds:string[])=>{
+    for(const socketId of this.server.sockets.adapter.rooms.get(`room:${event.code}`)??[]){
+      const socket=this.server.sockets.sockets.get(socketId);
+      if(socket&&memberIds.includes(socket.data.user?.id))socket.emit('room:chat',event);
+    }
   };
   private onEmpty = (code: string) => this.server.in(`room:${code}`).socketsLeave(`room:${code}`);
   private onRoomRemoved=(notice:RoomLoadingRemoval)=>{
@@ -51,7 +57,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnMo
         next();
       } catch { next(new Error('Connection rejected')); }
     });
-    this.events.on('match',this.onMatch); this.events.on('room',this.onRoom); this.events.on('room:empty',this.onEmpty);this.events.on('room:loading-removed',this.onRoomRemoved);this.events.on('room:member-removed',this.onMemberRemoved);
+    this.events.on('match',this.onMatch); this.events.on('room',this.onRoom);this.events.on('room:chat',this.onChat); this.events.on('room:empty',this.onEmpty);this.events.on('room:loading-removed',this.onRoomRemoved);this.events.on('room:member-removed',this.onMemberRemoved);
   }
   pauseSubscriptions(paused:boolean){this.subscriptionsPaused=paused;}
   handleConnection(socket: Socket) {
@@ -89,5 +95,5 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnMo
       await socket.join(`match:${id}`);await socket.join(`match:${id}:user:${user.id}`);return view;
     });
   }
-  onModuleDestroy() { this.events.off('match',this.onMatch); this.events.off('room',this.onRoom); this.events.off('room:empty',this.onEmpty);this.events.off('room:loading-removed',this.onRoomRemoved);this.events.off('room:member-removed',this.onMemberRemoved); }
+  onModuleDestroy() { this.events.off('match',this.onMatch); this.events.off('room',this.onRoom);this.events.off('room:chat',this.onChat); this.events.off('room:empty',this.onEmpty);this.events.off('room:loading-removed',this.onRoomRemoved);this.events.off('room:member-removed',this.onMemberRemoved); }
 }

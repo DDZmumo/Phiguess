@@ -84,8 +84,10 @@
           <label class="select-field" id="chapter-field" hidden><span>章节</span><select id="management-chapter"><option value="">全部章节</option></select></label>
           <label class="select-field"><span>每页</span><select id="page-size"><option value="10">10 项</option><option value="24">24 项</option><option value="50">50 项</option><option value="100">100 项</option></select></label>
           <button id="sync-aliases" type="button" class="primary" hidden><span>同步 Phi-Plugin</span></button>
+          <button id="player-ban-toggle" class="ban-toggle" type="button" aria-pressed="false" aria-controls="player-ban-list" hidden><span><i id="player-ban-label">封禁名单</i><b id="player-ban-count">0</b></span></button>
         </div></div>
       <div class="table" id="management-table" role="table" aria-labelledby="management-title"></div>
+      <div id="player-ban-list" class="ban-list" hidden aria-label="玩家封禁名单"></div>
       <div id="management-pager" hidden>
         <small id="page-total" class="page-total"></small>
         <div class="pager-buttons">
@@ -102,16 +104,20 @@
         <div class="panel-head">
           <h2 id="community-title">社区别名提案</h2>
           <div class="panel-tools">
-            <input id="query" type="search" placeholder="搜索别名、歌曲或投稿人" aria-label="搜索提案">
+            <input id="query" type="search" placeholder="搜索提案、UUID 或 IP" aria-label="搜索提案">
             <button id="refresh-alias" class="ghost" type="button"><span>刷新</span></button>
           </div>
         </div>
-        <div class="segmented wide" id="alias-filter" role="group" aria-label="提案分类">
-          <button type="button" data-value="open" aria-pressed="true"><span>投票中 <b></b></span></button>
-          <button type="button" data-value="accepted" aria-pressed="false"><span>已生效 <b></b></span></button>
-          <button type="button" data-value="expired" aria-pressed="false"><span>未通过 / 已关闭 <b></b></span></button>
+        <div class="community-controls">
+          <div class="segmented wide" id="alias-filter" role="group" aria-label="提案分类">
+            <button type="button" data-value="open" aria-pressed="true"><span>投票中 <b></b></span></button>
+            <button type="button" data-value="accepted" aria-pressed="false"><span>已生效 <b></b></span></button>
+            <button type="button" data-value="expired" aria-pressed="false"><span>未通过 / 已关闭 <b></b></span></button>
+          </div>
+          <button id="ban-list-toggle" class="ban-toggle" type="button" aria-pressed="false" aria-controls="ban-list"><span><i id="ban-toggle-label">投稿封禁名单</i><b id="ban-count">0</b></span></button>
         </div>
         <div class="table" id="aliases" role="table" aria-label="别名提案"></div>
+        <div id="ban-list" class="ban-list" hidden aria-label="投稿封禁名单"></div>
       </div>
     </section>
   </div>
@@ -125,6 +131,20 @@
     <h2 id="action-title"></h2>
     <p id="action-detail" class="muted"></p>
     <label id="edit-field" hidden><span></span><input id="edit-value" autocomplete="off"></label>
+    <div id="ban-duration-field" class="ban-duration" hidden>
+      <p class="eyebrow">DURATION / 封禁时长</p>
+      <div class="segmented" id="ban-duration-options" role="group" aria-label="封禁时长">
+        <button type="button" data-value="1d"><span>1 天</span></button><button type="button" data-value="7d"><span>7 天</span></button>
+        <button type="button" data-value="15d"><span>15 天</span></button><button type="button" data-value="1mo"><span>一个月</span></button>
+        <button type="button" data-value="permanent" data-danger="true"><span>永久</span></button>
+      </div>
+      <small id="ban-until" class="ban-until"></small>
+      <!-- The segmented buttons drive this select, which the submit handler reads. -->
+      <select id="ban-duration" disabled hidden aria-hidden="true" tabindex="-1">
+        <option value="1d">1 天</option><option value="7d">7 天</option><option value="15d">15 天</option>
+        <option value="1mo">一个月</option><option value="permanent">永久封禁</option>
+      </select>
+    </div>
     <div id="maintenance-fields" hidden>
       <label>维护说明<input id="reason" maxlength="160" placeholder="游戏正在维护"></label>
       <label>预计恢复时间（可选）<input id="recovery" type="datetime-local"></label>

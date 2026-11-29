@@ -12,6 +12,7 @@ import './account.css';
 import './game-alignment.css';
 import './title-type.css';
 import './mobile.css';
+import './alerts.css';
 
 prepareTutorialStartup();
 createRoot(document.getElementById('root')!).render(<React.StrictMode><ShowcaseProvider><App/></ShowcaseProvider></React.StrictMode>);

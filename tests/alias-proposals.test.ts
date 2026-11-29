@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {HttpException} from '@nestjs/common';
 import {Db} from '../apps/server/src/db';
 import {AuthService,type AuthRequest} from '../apps/server/src/auth';
 import {AliasProposalsController} from '../apps/server/src/alias-proposals';
@@ -25,10 +26,17 @@ test('community votes, expiry and accepted answers share one durable result',asy
   const accounts=await db.query<{id:string}>(`INSERT INTO users(id,name,login_name,password_hash)
     SELECT gen_random_uuid(),'v'||n,'v'||n,'test' FROM generate_series(1,105) n RETURNING id`);
   const users=accounts.rows.map(({id},i)=>({user:{id,name:'v'+i,accountType:'account'},headers:{}} as AuthRequest));
-  const submit=async(alias:string)=>(await controller.submit(users[0]!,{songId:song,alias})).id as string;
+  const submit=async(alias:string,author=0)=>(await controller.submit(users[author]!,{songId:song,alias})).id;
   const vote=(id:string,i:number,choice:number)=>controller.vote(users[i]!,id,{choice});
   const result=async(id:string)=>(await db.query('SELECT status,yes,no FROM alias_proposal_results WHERE id=$1',[id])).rows[0];
   const expire=(id:string)=>db.query("UPDATE alias_proposals SET expires_at=now()-interval '1 second' WHERE id=$1",[id]);
+  for(const label of ['傻·逼','Ｆ u.cＫ','滾回·娘胎','博彩·帶單','ＳＥＮＤ．ＮＵＤＥＳ','C.a.s.i.n.o bonus code']){
+    await assert.rejects(()=>submit(label),error=>{
+      assert(error instanceof HttpException);assert.equal(error.getStatus(),400);
+      return (error.getResponse() as {code:string}).code==='BLOCKED_TEXT';
+    });
+  }
+  assert.equal((await controller.access(users[0]!)).quota.remaining,3);
   const id=await submit('新答案');
   await assert.rejects(()=>submit(' 新答案 '),/相同/);
   assert.deepEqual(await result(id),{status:'open',yes:1,no:0});
@@ -58,14 +66,36 @@ test('community votes, expiry and accepted answers share one durable result',asy
   const rounded=await submit('二比一');await vote(rounded,1,1);await vote(rounded,2,-1);
   assert.deepEqual(await result(rounded),{status:'open',yes:2,no:1});await expire(rounded);
   assert.equal((await result(rounded))!.status,'accepted');
-  const equal=await submit('边界');
-  await vote(equal,0,0);
+  const equal=await submit('边界',101);
+  await vote(equal,101,0);
   // 66 yes / 34 no rounds to 66%, below the 67% threshold.
   for(let i=1;i<=100;i++)await vote(equal,i,i<=34?-1:1);
   await expire(equal);assert.equal((await result(equal))!.status,'expired');await assert.rejects(()=>vote(equal,101,1),/结束/);
-  await assert.rejects(()=>submit('新答案'),/已收录/);
-  const attempts=await Promise.allSettled([submit('边界'),submit('边界'),submit('另一别名')]);
+  await assert.rejects(()=>submit('新答案',101),/已收录/);
+  const attempts=await Promise.allSettled([submit('边界',101),submit('边界',101),submit('另一别名',101)]);
   assert.equal(attempts.filter(a=>a.status==='fulfilled').length,2);
+
+  const author=users[102]!;
+  const {quota}=await controller.access(author);
+  const midnight=new Date(quota.resetsAt-86_400_000);
+  assert.equal(new Date(quota.resetsAt).toISOString().slice(11),'16:00:00.000Z');
+  await db.query(`INSERT INTO alias_proposals(song_id,author_id,alias,normalized,spellings,created_at)
+    VALUES($1,$2,'旧提案','旧提案','["旧提案"]',$3),($1,$2,'今天已有提案','今天已有提案','["今天已有提案"]',$4)`,
+    [song,author.user.id,new Date(midnight.getTime()-1),midnight]);
+  assert.equal((await controller.access(author)).quota.remaining,2);
+  const otherSongs=[randomUUID(),randomUUID(),randomUUID(),randomUUID()];
+  await db.query(`INSERT INTO songs(id,title) SELECT id,'Quota fixture '||id FROM unnest($1::uuid[]) id`,[otherSongs]);
+  const acrossSongs=await Promise.allSettled(otherSongs.map(songId=>controller.submit(author,{songId,alias:'并发配额测试'})));
+  assert.equal(acrossSongs.filter(a=>a.status==='fulfilled').length,2);
+  for(const result of acrossSongs){
+    if(result.status!=='rejected')continue;
+    assert(result.reason instanceof HttpException);
+    assert.equal(result.reason.getStatus(),429);
+    assert.equal((result.reason.getResponse() as {code:string}).code,'ALIAS_SUBMISSION_LIMIT');
+  }
+  assert.equal((await controller.access(author)).quota.remaining,0);
+  await db.query('UPDATE alias_proposals SET created_at=$2 WHERE author_id=$1',[author.user.id,new Date(midnight.getTime()-1)]);
+  assert.equal((await controller.access(author)).quota.remaining,3);
  }finally{Date.now=originalNow;await games.onModuleDestroy();await db.close();process.env.DATABASE_URL=previous;
   await admin.query('DROP SCHEMA '+schema+' CASCADE');await admin.close();}
 });

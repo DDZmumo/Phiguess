@@ -12,6 +12,7 @@ import { Game } from './Game';
 import { Tutorial } from './Tutorial';
 import {TutorialEndTransition} from './TutorialEndTransition';
 import { Room } from './Room';
+import { RoomDirectory } from './RoomDirectory';
 import { Results } from './Results';
 import { api } from './api';
 import { Showcase,useCover } from './Showcase';
@@ -46,8 +47,8 @@ export function App() {
   const mobile=useMobileDevice(),mobilePortrait=useMobilePortrait();
   const cover=useCover(),[sceneBackground,setSceneBackground]=useState<string|null>(null);
   const parts=route.split('/'),screen=parts[1]||'title',accountScreen=screen==='account';
-  const sharedBackground=mobile&&['account','room','play','results'].includes(screen);
-  const background=screen==='title'||screen==='account'||screen==='room'?cover?.url:sceneBackground;
+  const sharedBackground=mobile&&['account','room','rooms','play','results'].includes(screen);
+  const background=['title','account','room','rooms'].includes(screen)?cover?.url:sceneBackground;
   useLayoutEffect(()=>{
     const style=document.documentElement.style;
     if(background)style.setProperty('--mobile-safe-background',`url("${background}")`);
@@ -65,9 +66,9 @@ export function App() {
     if(!size.keyboard){stageWindow.current?.scrollTo(0,0);return;}
     document.activeElement?.scrollIntoView({block:'nearest',inline:'nearest'});
   },[size.keyboard,size.visibleHeight,route]);
-  useEffect(()=>{if(route==='/difficulty/room'||(!MULTIPLAYER_ENABLED&&route.startsWith('/room/')))go('/account');else if(route!=='/'&&!session&&route!=='/account'&&route!=='/account/aliases'&&route!=='/tutorial')go('/account');},[route,session]);
+  useEffect(()=>{if(route==='/difficulty/room'||(!MULTIPLAYER_ENABLED&&(route==='/rooms'||route.startsWith('/room/'))))go('/account');else if(route!=='/'&&!session&&route!=='/account'&&route!=='/account/aliases'&&route!=='/tutorial')go('/account');},[route,session]);
   useEffect(()=>{if(session)void api<NonNullable<typeof session>['user']>('me').then(user=>{const current=useStore.getState().session;if(current?.token===session.token)useStore.getState().setSession({...current,user});}).catch(()=>{});},[session?.token]);
-  const menuMusic=screen==='account'||screen==='room';
+  const menuMusic=screen==='account'||screen==='room'||screen==='rooms';
   useEffect(()=>{
     if(!menuMusic){setMenuMusicActive(false);return;}
     const timer=window.setTimeout(()=>setMenuMusicActive(true),500);
@@ -86,7 +87,7 @@ export function App() {
       <div className="stage" style={{width:size.width/size.scale,height:size.height/size.scale,transform:`scale(${size.scale})`}}>
         <FadeScene scene={screen}>
           {screen!=='title'&&screen!=='difficulty'&&<><div className="ambient-background" style={{opacity:brightness}}/><Mesh/></>}
-          {screen==='tutorial'?<Tutorial onComplete={finishTutorial}/>:screen==='title'?<Title/>:screen==='difficulty'&&session?<DifficultySelect/>:screen==='play'&&session?<Game key={parts[2]} id={parts[2]}/>:screen==='room'&&MULTIPLAYER_ENABLED&&session?<Room code={parts[2]}/>:screen==='results'&&session?<Results key={parts[2]} id={parts[2]}/>:<Hub route={route}/>}
+          {screen==='tutorial'?<Tutorial onComplete={finishTutorial}/>:screen==='title'?<Title/>:screen==='difficulty'&&session?<DifficultySelect/>:screen==='play'&&session?<Game key={parts[2]} id={parts[2]}/>:screen==='room'&&MULTIPLAYER_ENABLED&&session?<Room key={`${parts[2]}:${session.user.id}`} code={parts[2]}/>:screen==='rooms'&&MULTIPLAYER_ENABLED&&session?<RoomDirectory key={session.user.id}/>:screen==='results'&&session?<Results key={parts[2]} id={parts[2]}/>:<Hub route={route}/>}
         {import.meta.env.VITE_DEMO_CATALOG==='true'&&<div className="demo-label">本地演示 · 合成题图</div>}
         {!mobile&&<button className="fullscreen" aria-label="切换全屏" onClick={()=>{
           if(!document.fullscreenElement&&typeof document.documentElement.requestFullscreen!=='function'){setFullscreenError('当前浏览器不支持全屏');return;}

@@ -846,6 +846,9 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
       WHERE p.result_published AND NOT p.leaderboard_hidden AND m.status='finished' AND m.health_enabled AND m.health_capacity=$4 AND m.difficulty=$1 AND m.mode='practice' AND m.round_count=$2 AND m.round_seconds=$3
       ORDER BY p.user_id,(m.rules_version=$5) DESC,p.score DESC,p.correct DESC,m.created_at DESC,m.id
     ) SELECT '0'::text AS rank,u.id,u.name,u.password_hash IS NULL AS "isGuest",b."isLegacy",
+      -- Banned players keep their ranking; the board only marks them and shows when the ban ends.
+      (u.suspended AND (u.suspended_until IS NULL OR u.suspended_until>statement_timestamp())) AS banned,
+      CASE WHEN u.suspended AND u.suspended_until>statement_timestamp() THEN u.suspended_until END AS "bannedUntil",
       CASE WHEN u.avatar_key IS NOT NULL THEN '/api/users/'||u.id||'/avatar?v='||u.avatar_key END AS "avatarUrl",b.score,b.correct,
       (SELECT count(*)::int FROM match_rounds r WHERE r.match_id=b.match_id) AS "totalRounds"
     FROM best b JOIN users u ON u.id=b.user_id ORDER BY b."isLegacy",b.score DESC,u.id LIMIT 100`,[options.difficulty,INFINITY_ROUNDS,options.roundSeconds,options.healthCapacity,RULES_VERSION])).rows;

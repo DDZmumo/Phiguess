@@ -8,6 +8,16 @@
 .room-lobby .room-heading p{display:flex;align-items:center;gap:8px;margin:12px 0 0;color:#a6b4c4;font-size:13px}
 .room-heading p>i{width:5px;height:5px;background:#7d858e;transform:rotate(45deg);flex:none}
 .room-heading p>i.connected{background:#a4dcff;box-shadow:0 0 8px #74bdff66}
+.room-visibility{display:grid;justify-items:start;gap:7px;flex:none;margin-right:auto;padding:0 6px}
+.room-visibility>div{display:flex;gap:6px}
+.room-visibility button{min-width:60px;padding:7px 10px;transform:skewX(-15deg);border:1px solid #8dbbd345;background:#0e182496;color:#b6c9d8;font-size:13px}
+.room-visibility button>span{display:block;transform:skewX(15deg)}
+.room-visibility button[aria-pressed=true]{border-color:#84d4ff9c;background:#183247;color:#e2f4ff}
+.room-visibility button:disabled{opacity:1;cursor:default}
+.room-visibility button:disabled:not([aria-pressed=true]){opacity:.45}
+.room-visibility small{padding-left:3px;color:#a6b4c4;font-size:11px;white-space:nowrap}
+@media(hover:hover) and (pointer:fine){.room-visibility button:not(:disabled):hover{border-color:#a4dcff}}
+@media(max-aspect-ratio:3/2){.room-topline{gap:14px}.room-visibility{padding:0 2px}}
 .room-lobby .room-code{position:relative;left:auto;right:auto;top:auto;display:flex;align-items:center;gap:22px;min-height:72px;padding:12px 24px;isolation:isolate}
 .room-code::before{content:'';position:absolute;inset:0;background:rgba(2,6,11,.75);transform:skewX(-15deg);z-index:-1;box-shadow:inset 0 0 0 1px #ffffff12;transition:box-shadow 200ms ease}
 .room-code.is-copied::before{box-shadow:inset 0 0 0 1px #84d4ffb3,0 0 14px #56b1ff33}

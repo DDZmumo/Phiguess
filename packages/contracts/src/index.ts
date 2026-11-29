@@ -1,6 +1,7 @@
 import { z } from 'zod';
 export {APP_VERSION,APP_VERSION_LABEL} from './version';
-export type {AliasProposal,LibrarySong,LibraryChapter,LibraryCatalog} from './library';
+export {ALIAS_DAILY_SUBMISSION_LIMIT} from './library';
+export type {AliasProposal,AliasProposalAccess,AliasSubmissionBan,AliasSubmissionQuota,LibrarySong,LibraryChapter,LibraryCatalog} from './library';
 
 export const Difficulty = z.enum(['ez', 'hd', 'in', 'at']);
 export type Difficulty = z.infer<typeof Difficulty>;
@@ -62,9 +63,15 @@ export const ResultPublicationInput=z.object({published:z.boolean()}).strict();
 export const GuessInput = z.object({ requestId: UUID, round: RoundIndex, songId: UUID.optional(), answer: z.string().trim().min(1).max(200).optional() }).strict().refine(v => Boolean(v.songId) !== Boolean(v.answer), 'Provide songId or answer, but not both');
 export type GuessInput = z.infer<typeof GuessInput>;
 export const RoomCode = z.string().regex(/^[A-Z2-9]{6}$/);
+export const RoomVisibility=z.enum(['public','private']);
+export type RoomVisibility=z.infer<typeof RoomVisibility>;
 export const JoinInput = z.object({ code: RoomCode }).strict();
 export const ReadyInput = z.object({ ready: z.boolean() }).strict();
 export const RoomPlayerInput=z.object({userId:UUID}).strict();
+export const ROOM_CHAT_HISTORY_LIMIT=100;
+export const ROOM_CHAT_TEXT_LIMIT=200;
+export const RoomChatInput=z.object({requestId:UUID,text:z.string().trim().min(1).max(ROOM_CHAT_TEXT_LIMIT).regex(/^[^\p{Cc}]+$/u)}).strict();
+export type RoomChatInput=z.infer<typeof RoomChatInput>;
 export const RULES_VERSION = 'v5-hint85';
 export const DOWNGRADE_HINT_LABEL = '得分减少，难度下降';
 
@@ -97,9 +104,22 @@ export interface RoomView {
   hostChange?:RoomHostChangeNotice;
   starting?:boolean;
   startError?:string|null;
-  code: string; hostId: string; options: RoomOptions; matchId: string | null;
-  players: { id: string; name: string; ready: boolean;avatarUrl?:string|null }[];
+  code: string; hostId: string; visibility: RoomVisibility; options: RoomOptions; matchId: string | null;
+  players: { id: string; name: string; ready: boolean;avatarUrl?:string|null;accountType?:'guest'|'account' }[];
 }
+export interface RoomDirectoryEntry {
+  id:string;visibility:RoomVisibility;joined:boolean;
+  host:{name:string;avatarUrl?:string|null};difficulty:Difficulty;rounds:number;
+  playerCount:number;maxPlayers:number;status:'waiting'|'starting'|'playing';
+  roundSeconds:number;healthCapacity:number;matchSeconds?:number;artworkScopes?:ArtworkScope[];
+  /** Public rooms show their code to everyone; private rooms only to their members. */
+  code?:string;
+}
+export interface RoomChatMessage {
+  id:string;sequence:number;sentAt:number;text:string;
+  author:{id:string;name:string;avatarUrl?:string|null;accountType:'guest'|'account';role:'host'|'player'};
+}
+export interface RoomChatEvent {code:string;message:RoomChatMessage}
 export interface RoomHostChangeNotice {eventId:string;hostId:string;previousHostId:string;matchId?:string;reason:'transfer'|'leave'|'loading'}
 export interface RoomPerformanceView {
   difficulty:'in'|'at';
@@ -120,6 +140,7 @@ export type Ack<T> = { ok: true; data: T } | { ok: false; error: string };
 export interface ServerToClientEvents {
   'room:removed': (notice: RoomRemovalNotice) => void;
   'room:state': (room: RoomView) => void;
+  'room:chat': (event: RoomChatEvent) => void;
   'match:state': (match: MatchView) => void;
 }
 export interface RoomRemovalNotice {code:string;matchId?:string;reason:'loading-timeout'|'forced-start'|'left-loading'|'kicked'}

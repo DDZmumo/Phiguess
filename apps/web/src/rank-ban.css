@@ -1,0 +1,28 @@
+/*
+ * Banned players stay on the leaderboard. Their row turns translucent red with a pulsing red glow on its
+ * slanted edges, and a hazard-striped stamp states when the ban ends.
+ */
+.rank-ban-frame{position:relative;margin-bottom:6px;filter:drop-shadow(0 0 6px #ff2d55b3) drop-shadow(0 0 16px #ff2d5566);animation:rank-ban-glow 2.4s ease-in-out infinite}
+.rank-ban-frame>.rank-row{margin-bottom:0}
+.rank-row.is-banned{position:relative;color:#ffe3e8;
+  background:linear-gradient(90deg,#ff2d5547,#b3123033 45%,#ff2d5540);
+  box-shadow:inset 0 2px #ff5c7a,inset 0 -2px #ff5c7a,inset 0 0 28px #ff2d5555}
+.rank-row.is-banned.is-me{background:linear-gradient(90deg,#ff2d5560,#b3123048 45%,#ff2d5556)}
+.rank-row.is-banned .rank-player-name{color:#fff}
+/* Stamp sits between the player and the score columns, over the mostly empty middle of the row. */
+.rank-ban-stamp{position:absolute;left:42%;top:50%;z-index:2;display:flex;align-items:center;gap:14px;padding:6px 26px 6px 18px;pointer-events:none;
+  transform:translate(-8%,-50%) skewX(-15deg);
+  background:repeating-linear-gradient(-55deg,#ff2d5540 0 7px,#ff2d5512 7px 14px),linear-gradient(90deg,#3a0610e6,#5c0a1ad9);
+  border-block:1px solid #ff8095;box-shadow:0 0 18px #ff2d5580,inset 0 0 12px #ff2d5560;animation:rank-ban-stamp-in .5s cubic-bezier(.2,.8,.2,1) both}
+.rank-ban-stamp::before,.rank-ban-stamp::after{content:'';position:absolute;top:-5px;bottom:-5px;width:4px;background:#ff5c7a;box-shadow:0 0 8px #ff2d55}
+.rank-ban-stamp::before{left:-10px}.rank-ban-stamp::after{right:-10px}
+.rank-ban-stamp small{transform:skewX(15deg);font:600 11px/1 Saira,sans-serif;letter-spacing:.34em;color:#ffb3c0;writing-mode:horizontal-tb;padding-right:12px;border-right:1px solid #ff809580}
+.rank-ban-stamp strong{position:relative;transform:skewX(15deg);font:700 24px/1.15 'Phiguess CJK','Microsoft YaHei',sans-serif;letter-spacing:.08em;color:#fff;white-space:nowrap;
+  text-shadow:0 0 6px #ff2d55,0 0 18px #ff2d55b3}
+@keyframes rank-ban-glow{50%{filter:drop-shadow(0 0 9px #ff2d55e6) drop-shadow(0 0 26px #ff2d5580)}}
+@keyframes rank-ban-stamp-in{from{opacity:0;transform:translate(-8%,-50%) skewX(-15deg) scaleX(1.25)}}
+.reduced-motion .rank-ban-frame,.reduced-motion .rank-ban-stamp{animation:none}
+@media(prefers-reduced-motion:reduce){.rank-ban-frame,.rank-ban-stamp{animation:none}}
+@media(max-aspect-ratio:1/1){.rank-ban-stamp{left:30%;padding:4px 16px 4px 12px}.rank-ban-stamp strong{font-size:20px}.rank-ban-stamp small{font-size:10px}}
+/* The stamp occupies the 应猜/猜对 columns; 猜对 is still shown on the performance badge. */
+.rank-row.is-banned>span:nth-child(4),.rank-row.is-banned>span:nth-child(5){visibility:hidden}

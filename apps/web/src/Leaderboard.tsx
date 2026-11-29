@@ -5,8 +5,11 @@ import {useStore} from './store';
 import {Avatar} from './visual';
 import {performanceBadgeTotals} from '../../../packages/game-core/src';
 import {PerformanceBadge} from './PerformanceBadge';
+import './rank-ban.css';
 
-type Entry={id:string;name:string;avatarUrl?:string|null;rank:string;score:number;correct:number;totalRounds:number;isGuest:boolean;isReference?:boolean;isLegacy?:boolean};
+type Entry={id:string;name:string;avatarUrl?:string|null;rank:string;score:number;correct:number;totalRounds:number;isGuest:boolean;isReference?:boolean;isLegacy?:boolean;banned?:boolean;bannedUntil?:string|null};
+const banClock=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+const banText=(until?:string|null)=>until?`被封禁至 ${banClock.format(new Date(until))}`:'永久封禁';
 const MAINTAINER_USER_IDS=new Set([
   '56b01172-1ecc-4973-9894-b1ce9fd6248c',
   '57006646-25bf-4eda-9e4f-9fea2960c912',
@@ -28,7 +31,7 @@ export function Leaderboard(){
    <div className="leaderboard-choice-group"><small>每题时限</small><div className="difficulty-picker leaderboard-choices" role="group" aria-label="排行榜时限">{(difficulty==='at'?[30] as const:[15,30,60] as const).map(s=><button key={s} className={`difficulty ${seconds===s?'chosen':''}`} aria-pressed={seconds===s} disabled={difficulty==='at'} title={difficulty==='at'?'AT 固定为每题 30 秒':undefined} onClick={()=>{if(seconds!==s){setInSeconds(s);playSound('ui.select');}}}>{s}s</button>)}</div></div>
   </div>
   <div className="table-head"><span>排名</span><span>综合成绩</span><span>玩家</span><span>应猜</span><span>猜对</span><span>得分</span></div>
-  <div className="rank-list">{board?.map(p=><div className={`rank-row ${p.id===session?.user.id?'is-me':''}`} key={p.id}>
+  <div className="rank-list">{board?.map(p=>{const row=<div className={`rank-row ${p.id===session?.user.id?'is-me':''} ${p.banned?'is-banned':''}`} key={p.id}>
     <strong>{String(p.rank).padStart(2,'0')}</strong>
     <PerformanceBadge grade={performanceBadgeTotals(p.score,p.correct,difficulty).grade} correct={p.correct}/>
     <span className="rank-player">
@@ -44,7 +47,12 @@ export function Leaderboard(){
     <span>{p.totalRounds??'—'}</span>
     <span>{p.correct}</span>
     <b>{p.score.toLocaleString()}</b>
-  </div>)}
+    {p.banned&&<span className="rank-ban-stamp" role="note" aria-label={`${p.name}${banText(p.bannedUntil)}，成绩仍计入排名`}>
+      <small aria-hidden="true">SUSPENDED</small><strong aria-hidden="true">{banText(p.bannedUntil)}</strong>
+    </span>}
+  </div>;
+    // The row is clipped to a parallelogram, so the red glow lives on an unclipped wrapper.
+    return p.banned?<div className="rank-ban-frame" key={p.id}>{row}</div>:row;})}
    {board?.length===0&&<p className="empty-state">这个条件下还没有完成的 Infinity 挑战。<br/><small>挑战结束后，成绩将计入对应榜单。</small></p>}
    {error&&<p className="inline-error" role="alert">{error}</p>}{!board&&!error&&<p className="empty-state" role="status">读取榜单中…</p>}
   </div>

@@ -1,13 +1,14 @@
-import { BadRequestException, ConflictException, ForbiddenException, GoneException, Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, GoneException, HttpException, HttpStatus, Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
 import { randomInt,randomUUID } from 'node:crypto';
-import { resolveHealthCapacity, type MatchView, type RoomOptions, type RoomView } from '../../../packages/contracts/src';
+import { ROOM_CHAT_HISTORY_LIMIT, resolveHealthCapacity, type MatchView, type RoomChatInput, type RoomChatMessage, type RoomDirectoryEntry, type RoomOptions, type RoomView, type RoomVisibility } from '../../../packages/contracts/src';
 import { SerialQueue } from '../../../packages/game-core/src';
 import type { User } from './auth';
 import { Events,type RoomLoadingRemoval } from './events';
 import { GamesService } from './games';
+import {assertAllowedText} from './blocked-text';
 
-export interface RestartRoom extends RoomView { touchedAt: number }
-type Room=RestartRoom;
+export type RestartRoom=Omit<RoomView,'visibility'>&{visibility?:RoomVisibility;directoryId?:string;chat?:RoomChatMessage[];touchedAt:number};
+type Room=RestartRoom&{visibility:RoomVisibility;directoryId:string;chat:RoomChatMessage[]};
 const scopeKey=(scopes:RoomOptions['artworkScopes'])=>[...new Set(scopes??['main','non-main','removed','april-fools'])].sort().join('|');
 @Injectable()
 export class RoomsService implements OnModuleDestroy {
@@ -34,22 +35,38 @@ export class RoomsService implements OnModuleDestroy {
     return this.queue.run(async()=>[...this.rooms.values()]);
   }
   resumeRestart(rooms:RestartRoom[]){
-    for(const room of rooms)this.rooms.set(room.code,room);
+    for(const room of rooms)this.rooms.set(room.code,{...room,visibility:room.visibility??'private',directoryId:room.directoryId??randomUUID(),chat:room.chat??[]});
   }
   private sweep() {
-    for (const [code,room] of this.rooms) if (Date.now()-room.touchedAt > 3*3600_000) this.rooms.delete(code);
+    for (const [code,room] of this.rooms) if (Date.now()-room.touchedAt > 3*3600_000) {
+      this.rooms.delete(code);this.events.emit('room:empty',code);
+    }
   }
   private publish(room: Room): RoomView {
     room.touchedAt = Date.now();
     const view = this.view(room); this.events.room(view); return view;
   }
-  private view(room: Room): RoomView { return { code: room.code,hostId: room.hostId,...(room.hostChange?{hostChange:{...room.hostChange}}:{}),options: { ...room.options },matchId: room.matchId,starting:Boolean(room.starting),startError:room.startError??null,players: room.players.map(p => ({ ...p })) }; }
+  private view(room: Room): RoomView { return { code: room.code,hostId: room.hostId,visibility:room.visibility,...(room.hostChange?{hostChange:{...room.hostChange}}:{}),options: { ...room.options },matchId: room.matchId,starting:Boolean(room.starting),startError:room.startError??null,players: room.players.map(p => ({ ...p })) }; }
   private assignHost(room:Room,hostId:string,reason:NonNullable<RoomView['hostChange']>['reason']){
     room.hostChange={eventId:randomUUID(),hostId,previousHostId:room.hostId,...(room.matchId?{matchId:room.matchId}:{}),reason};room.hostId=hostId;
   }
   private find(code: string) { const room = this.rooms.get(code); if (!room) throw new NotFoundException('Room not found'); return room; }
   private member(code: string, userId: string) { const room = this.find(code),reason=room.matchId?this.games.loadingRemovalReason(room.matchId,userId):undefined;if(reason)throw new GoneException({message:'Room loading timed out',code:'ROOM_LOADING_REMOVED',matchId:room.matchId,roomCode:code,reason});if(!room.players.some(p=>p.id===userId))throw new ForbiddenException();return room; }
   snapshot(code: string, userId: string) { return this.view(this.member(code,userId)); }
+  directory(userId:string):RoomDirectoryEntry[]{
+    const rooms=[...this.rooms.values()].sort((a,b)=>b.touchedAt-a.touchedAt);
+    return rooms.flatMap(room=>{
+      const host=room.players.find(player=>player.id===room.hostId);
+      if(!host)return [];
+      return [{id:room.directoryId,visibility:room.visibility,joined:room.players.some(player=>player.id===userId),
+        host:{name:host.name,avatarUrl:host.avatarUrl},difficulty:room.options.difficulty,rounds:room.options.rounds,
+        playerCount:room.players.length,maxPlayers:room.options.maxPlayers??8,status:room.matchId?'playing':room.starting?'starting':'waiting',
+        roundSeconds:room.options.roundSeconds,healthCapacity:room.options.healthCapacity??0,
+        ...(room.options.matchSeconds!==undefined?{matchSeconds:room.options.matchSeconds}:{}),
+        ...(room.options.artworkScopes?{artworkScopes:room.options.artworkScopes}:{}),
+        ...(room.visibility==='public'||room.players.some(player=>player.id===userId)?{code:room.code}:{})}];
+    });
+  }
   performances(code:string,userId:string){
     const room=this.member(code,userId);
     return this.games.roomPerformances(room.players.map(player=>player.id),room.options.difficulty==='in'?'in':'at');
@@ -63,18 +80,58 @@ export class RoomsService implements OnModuleDestroy {
       let code: string;
       do { code = Array.from({length:6},() => chars[randomInt(chars.length)]).join(''); } while (this.rooms.has(code));
       const capacity=resolveHealthCapacity(options.difficulty,options.healthCapacity,options.healthEnabled);
-      const room: Room = { code,hostId:user.id,options:{...options,maxPlayers:options.maxPlayers??8,healthEnabled:capacity>0,healthCapacity:capacity},matchId:null,players:[{...user,ready:false}],touchedAt:Date.now() };
+      const room: Room = { code,hostId:user.id,visibility:'private',directoryId:randomUUID(),chat:[],options:{...options,maxPlayers:options.maxPlayers??8,healthEnabled:capacity>0,healthCapacity:capacity},matchId:null,players:[{...user,ready:false}],touchedAt:Date.now() };
       this.rooms.set(code,room); return this.publish(room);
     });
   }
-  join(code: string, user: User) {
+  join(code:string,user:User){
+    return this.queue.run(async()=>this.addPlayer(this.find(code),user));
+  }
+  joinListed(id:string,user:User){
     return this.queue.run(async () => {
-      const room = this.find(code);
-      if (room.players.some(p=>p.id===user.id)) return this.view(room);
-      this.ensureFree(user.id);
-      if (room.matchId) throw new ConflictException('Room has already started');
-      if (room.players.length >= (room.options.maxPlayers??8)) throw new ConflictException('Room is full');
-      room.players.push({...user,ready:false}); return this.publish(room);
+      const room=[...this.rooms.values()].find(candidate=>candidate.directoryId===id);
+      if(!room)throw new NotFoundException('Room not found');
+      if(room.visibility==='private')throw new ForbiddenException('私密房间请通过房间码加入。');
+      if(!room.players.some(player=>player.id===user.id)&&await this.games.active(user.id))throw new ConflictException('Already in an active challenge');
+      return this.addPlayer(this.find(room.code),user);
+    });
+  }
+  private addPlayer(room:Room,user:User){
+    if(room.players.some(player=>player.id===user.id))return this.view(room);
+    this.ensureFree(user.id);
+    if(room.matchId||room.starting)throw new ConflictException('Room has already started');
+    if(room.players.length>=(room.options.maxPlayers??8))throw new ConflictException('Room is full');
+    room.players.push({...user,ready:false});
+    return this.publish(room);
+  }
+  setVisibility(code:string,userId:string,visibility:RoomVisibility){
+    return this.queue.run(async()=>{
+      const room=this.member(code,userId);
+      if(room.hostId!==userId)throw new ForbiddenException('只有房主可以切换房间可见性。');
+      if(room.visibility===visibility)return this.view(room);
+      room.visibility=visibility;
+      return this.publish(room);
+    });
+  }
+  chatHistory(code:string,userId:string){return [...this.member(code,userId).chat];}
+  sendChat(code:string,user:User,input:RoomChatInput){
+    return this.queue.run(async()=>{
+      const room=this.member(code,user.id);
+      const previous=room.chat.find(message=>message.id===input.requestId&&message.author.id===user.id);
+      if(previous){
+        if(previous.text!==input.text)throw new ConflictException('消息已发送，请重新输入。');
+        return previous;
+      }
+      const now=Date.now(),last=[...room.chat].reverse().find(message=>message.author.id===user.id);
+      if(last&&now-last.sentAt<750)throw new HttpException('发送太快，请稍后再试。',HttpStatus.TOO_MANY_REQUESTS);
+      assertAllowedText(input.text,'chat');
+      const message:RoomChatMessage={id:input.requestId,sequence:(room.chat.at(-1)?.sequence??0)+1,sentAt:now,text:input.text,
+        author:{id:user.id,name:user.name,avatarUrl:user.avatarUrl,accountType:user.accountType??'guest',role:room.hostId===user.id?'host':'player'}};
+      room.chat.push(message);
+      if(room.chat.length>ROOM_CHAT_HISTORY_LIMIT)room.chat.shift();
+      room.touchedAt=now;
+      this.events.roomChat({code,message},room.players.map(player=>player.id));
+      return message;
     });
   }
   ready(code: string, userId: string, ready: boolean) {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
-import type { Ack, MatchView, RoomView,RoomRemovalNotice } from '../../../packages/contracts/src';
+import type { Ack, MatchView, RoomChatEvent, RoomChatMessage, RoomView,RoomRemovalNotice } from '../../../packages/contracts/src';
 import { api, ApiError, errorMessage } from './api';
 import { useStore } from './store';
 import {usePlayApi,usePlayRuntime,usePlaySession} from './play-runtime';
@@ -24,8 +24,9 @@ export function useResource<T>(path:string|null,refresh=0) {
   useEffect(()=>{setData(null);setError('');if(!path)return;const ctrl=new AbortController();void api<T>(path,'GET',undefined,ctrl.signal).then(setData).catch(e=>{if(!ctrl.signal.aborted)setError(errorMessage(e));});return()=>ctrl.abort();},[path,token,refresh,api]);
   return {data,error};
 }
-export function useLive<T extends MatchView|RoomView>(kind:'match'|'room',id:string) {
+export function useLive<T extends MatchView|RoomView>(kind:'match'|'room',id:string,onChat?:(message:RoomChatMessage)=>void) {
   const runtime=usePlayRuntime(),token=usePlaySession()?.token,roomEpoch=useStore(s=>s.roomEpoch);
+  const chatListener=useRef(onChat);chatListener.current=onChat;
   const [data,setData]=useState<T|null>(null),[error,setError]=useState(''),[failure,setFailure]=useState<{kind:string;id:string;token:string;roomEpoch:number;status:number|null}|null>(null),[connected,setConnected]=useState(false);
   useEffect(()=>{
     if(runtime){
@@ -38,6 +39,9 @@ export function useLive<T extends MatchView|RoomView>(kind:'match'|'room',id:str
     const update=(value:T)=>{if(alive){setData(previous=>previous&&'serverNow' in previous&&'serverNow' in value&&previous.serverNow>value.serverNow?previous:value);setError('');setFailure(null);}};
     const refresh=()=>{void api<T>(`${kind==='match'?'matches':'rooms'}/${id}`).then(update).catch(e=>{if(alive){setError(errorMessage(e));setFailure({kind,id,token,roomEpoch,status:e instanceof ApiError?e.status:null});}});};
     socket.on(`${kind}:state`,update);
+    if(kind==='room')socket.on('room:chat',(event:RoomChatEvent)=>{
+      if(alive&&event.code===id&&useStore.getState().session?.token===token)chatListener.current?.(event.message);
+    });
     socket.on('room:removed',(notice:RoomRemovalNotice)=>{
       if(alive&&useStore.getState().session?.token===token&&((kind==='room'&&id===notice.code)||(kind==='match'&&id===notice.matchId)))returnAfterRoomRemoval(notice.reason,notice.matchId,notice.code,roomEpoch);
     });

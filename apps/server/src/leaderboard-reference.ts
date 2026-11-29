@@ -2,6 +2,7 @@ import {SONG_MAX_SCORE} from '../../../packages/game-core/src';
 
 export interface LeaderboardEntry{
  id:string;name:string;avatarUrl:string|null;rank:string;score:number;correct:number;totalRounds:number;isGuest:boolean;isReference?:boolean;isLegacy?:boolean;
+ banned?:boolean;bannedUntil?:string|null;
 }
 export function withReferencePlayer(entries:LeaderboardEntry[],difficulty:'in'|'at'){
  const reference:LeaderboardEntry={id:'reference-hate-geopelia',name:'HATE_GEOPELIA',avatarUrl:'/characters/hate-geopelia.png',rank:'0',score:325*SONG_MAX_SCORE[difficulty],correct:325,totalRounds:325,isGuest:false,isReference:true};

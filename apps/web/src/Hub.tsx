@@ -75,10 +75,11 @@ export function Hub({route='/account'}:{route?:string}) {
   const session=useStore(s=>s.session),setSession=useStore(s=>s.setSession),preferences=useStore(s=>s.preferences);
   const setMatch=useStore(s=>s.setMatch),setRoom=useStore(s=>s.setRoom),matchId=useStore(s=>s.matchId),roomCode=useStore(s=>s.roomCode);
   const inRoom=MULTIPLAYER_ENABLED&&Boolean(session&&roomCode);
+  const fromRoomList=MULTIPLAYER_ENABLED&&route==='/account/multiplayer';
   const tab:HubTab=route==='/account/leaderboard'?'board':route==='/account/aliases'?'aliases':route==='/account/settings'?'settings':'game';
-  const [mode,setMode]=useState<'practice'|'room'>(inRoom?'room':'practice');
-  const [contentExpanded,setContentExpanded]=useState(false),[scopeExpanded,setScopeExpanded]=useState(false);
-  const [roomArtworkSelected,setRoomArtworkSelected]=useState(false),[createArmed,setCreateArmed]=useState(false),[joinPhase,setJoinPhase]=useState<'idle'|'sweeping'|'input'|'returning'>('idle'),[joinCode,setJoinCode]=useState('');
+  const [mode,setMode]=useState<'practice'|'room'>(inRoom||fromRoomList?'room':'practice');
+  const [contentExpanded,setContentExpanded]=useState(fromRoomList),[scopeExpanded,setScopeExpanded]=useState(false);
+  const [roomArtworkSelected,setRoomArtworkSelected]=useState(fromRoomList),[createArmed,setCreateArmed]=useState(false),[joinPhase,setJoinPhase]=useState<'idle'|'sweeping'|'input'|'returning'>('idle'),[joinCode,setJoinCode]=useState('');
   const roomContentSelected=inRoom||roomArtworkSelected;
   const roomActionsExpanded=contentExpanded&&mode==='room'&&roomContentSelected;
   const [roomAbandonArmed,setRoomAbandonArmed]=useState(false),roomAbandonButton=useRef<HTMLButtonElement>(null);
@@ -299,6 +300,11 @@ export function Hub({route='/account'}:{route?:string}) {
       }else setError(errorMessage(e));
     }finally{setPending(false);}
   }
+  function openRoomList(){
+    if(pending||launchLocked.current)return;
+    if(!session){setEditing(true);setError('先填写昵称，建立你的玩家档案。');return;}
+    cancelJoin();playSound('ui.select');go('/rooms');
+  }
   async function abandonRoom(){
     if(!inRoom||!session||!roomCode||pending)return;
     if(!roomAbandonArmed){setRoomAbandonArmed(true);playSound('ui.select');return;}
@@ -405,6 +411,10 @@ export function Hub({route='/account'}:{route?:string}) {
                     </button>
                     {joinPhase!=='idle'&&<span className="hub-room-join-effect" aria-hidden="true"><AnswerTint kind="good" persistent/></span>}
                   </div>
+                  <button type="button" className="hub-mode selected" disabled={pending} onClick={openRoomList}>
+                    <span className="hub-mode-name"><strong>房间列表</strong><small>浏览服务器房间</small></span>
+                    <span className="hub-mode-arrow" aria-hidden="true"><ArrowRight size={20}/></span>
+                  </button>
                 </div>
               </div></div>
             </div>

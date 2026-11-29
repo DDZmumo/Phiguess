@@ -12,7 +12,7 @@
 
 | 方法 | 路径 | 权限 | 请求 / 响应 |
 |---|---|---|---|
-| GET | `/health/live` | 公开 | `{ status: "ok", service: "phiguess", version: "1.1.0" }` |
+| GET | `/health/live` | 公开 | `{ status: "ok", service: "phiguess", version: "1.1.1" }` |
 | GET | `/health/ready` | 公开 | 查询数据库 `matches` 表；成功 `{ status: "ok" }`，失败 503 |
 | POST | `/auth/guest` | 公开 | `{ name }` → `{ token, expiresAt, user }`，每次创建新的游客 |
 | POST | `/auth/login` | 公开 | `{ name, password }` → `{ token, expiresAt, user }`；用户名不存在时自动注册，存在时校验密码 |
@@ -27,8 +27,13 @@
 | GET | `/showcase/:id/image` | 公开 | 该活动 EZ 曲绘的 Raw 预览，`image/webp`；不接受任意素材 ID |
 | GET | `/songs?q=别名` | 公开 | 最多 50 条 `[{ id, title, aliases }]`，按曲名/ID 排序；省略 `q` 视为空串，最长 100 字符 |
 | GET | `/library` | 公开 | `{ songs, chapters, updatedAt }`，每首启用歌曲一条，含曲师、画师、章节、供展示的 `aliases`、仅供搜索的可选 `searchAliases` 及可空的公开预览地址。章节含分类、封面与歌曲数，`updatedAt` 为别名来源更新时间，响应不缓存 |
+| GET | `/alias-proposals/access` | 注册账号 | `{ quota: { limit, remaining, serverNow, resetsAt }, ban, canModerate }`。限额按北京时间自然日计算。`ban` 为 `null` 或 `{ expiresAt }`，永久封禁的 `expiresAt` 为 `null`。时间数值为 Unix 毫秒 |
+| POST | `/alias-proposals` | 注册账号 | 提交 `{ songId, alias }`，成功返回 `{ id }`。每天最多成功投稿 3 次，用完返回 429 和 `ALIAS_SUBMISSION_LIMIT`。投稿封禁返回 403 和 `ALIAS_SUBMISSION_BANNED` |
+| POST | `/alias-proposals/:id/moderate` | 绑定的管理员玩家 | `action: "approve"` 直接收录投票中的别名，`action: "close"` 驳回并留档。状态已变化时返回 409 |
 | GET | `/guessing-activity` | 公开 | `{ players }`，已开局且未结束的参赛人数，单人局计一人，多人局按参赛者人数计算，响应不缓存 |
 | GET | `/leaderboards` | 公开 | 已发布的 Infinity 个人最佳成绩；查询和返回值见下文 |
+
+创建游客、注册新账号、改名和投稿别名命中违禁词时，返回 HTTP 400 和 `BLOCKED_TEXT`。被拦截的投稿不占用当日名额。
 
 `name` 去首尾空白后为 1～24 字符；登录名还会做 NFKC 规范化并忽略大小写。密码为 8～128 字符，不会自动去空白。登录密码以加盐 scrypt 保存；会话默认有效 30 天，服务器只保存 token 哈希。`accountType` 为 `guest` 或 `account`，`avatarUrl` 可为空。游客昵称不唯一，游客身份没有密码找回机制；目前没有重设密码或第三方登录接口。账号改名遇到已注册登录名返回 409。
 
@@ -212,9 +217,14 @@ GET /api/leaderboards?difficulty=at&healthCapacity=20&roundSeconds=30
 
 | 方法 | 路径 | 请求 / 响应与权限 |
 |---|---|---|
-| POST | `/rooms` | `RoomOptions` → `RoomView`，创建者成为房主，默认未准备 |
+| GET | `/rooms` | `RoomDirectoryEntry[]`，列出公开和私密房间。各条目包含独立 UUID、房主、难度、人数和进度状态 |
+| POST | `/rooms` | `RoomOptions` → `RoomView`，创建者成为房主，默认私密且未准备 |
 | POST | `/rooms/:code/join` | → `RoomView`；加入未开局且未满房间，重复加入本房间直接返回快照 |
+| POST | `/rooms/listed/:id/join` | 通过目录 UUID 加入未开局且未满的公开房间。私密房间返回 403 |
+| POST | `/rooms/:code/visibility` | 房主可提交 `{ visibility: 'public' \| 'private' }` 切换从目录加入的权限 |
 | GET | `/rooms/:code` | → `RoomView`；仅成员 |
+| GET | `/rooms/:code/chat` | 最近 100 条房间消息，按顺序返回，仅当前成员 |
+| POST | `/rooms/:code/chat` | 当前成员提交 `{ requestId: UUID, text }`。消息最长 200 字符。重复提交同一消息返回原记录 |
 | GET | `/rooms/:code/performances` | → `{ difficulty: 'in' \| 'at', players: [{ id, best: { score, correct } \| null }] }`；仅成员，批量返回当前成员的 Infinity 综合评分数据 |
 | POST | `/rooms/:code/ready` | `{ ready: boolean }` → `RoomView`；仅未开局成员 |
 | POST | `/rooms/:code/options` | `RoomOptions` → `RoomView`；仅未开局房主；实际参数或人数上限改变会清空全员准备状态 |
@@ -223,7 +233,7 @@ GET /api/leaderboards?difficulty=at&healthCapacity=20&roundSeconds=30
 | POST | `/rooms/:code/start` | → `MatchView`；仅房主，至少两人且包括房主在内所有人准备 |
 | POST | `/rooms/:code/leave` | → `{ left: true }`；仅成员，房主离开后移交下一名，空房删除 |
 
-`RoomView` 为 `{ code, hostId, hostChange?, options, matchId, starting, startError, players: [{ id, name, ready, avatarUrl? }] }`。`hostChange` 是最近一次转交事件 `{ eventId, hostId, previousHostId, matchId?, reason: 'transfer' | 'leave' | 'loading' }`，创建房间不会生成转交事件；客户端用事件 ID 去重，比赛中发生的转交提示留到返回房间时展示。开局先广播 `starting: true`，题图准备完成后广播 `matchId`；所有成员据此一起进入加载界面。更新 options 是带默认值的完整选项请求，不能按局部 PATCH 理解；归一化后参数未改变时保留准备状态。`artworkScopes` 与单人共用范围规则，单独改变曲目范围也会清空准备状态；AT 固定使用全部范围。开局还会检查是否有人在其他活跃比赛中。
+`RoomView` 为 `{ code, hostId, visibility, hostChange?, options, matchId, starting, startError, players: [{ id, name, ready, avatarUrl?, accountType? }] }`。目录响应使用独立 UUID，房间码由房主或成员分享给邀请对象。`hostChange` 是最近一次转交事件 `{ eventId, hostId, previousHostId, matchId?, reason: 'transfer' | 'leave' | 'loading' }`，创建房间不会生成转交事件；客户端用事件 ID 去重，比赛中发生的转交提示留到返回房间时展示。开局先广播 `starting: true`，题图准备完成后广播 `matchId`；所有成员据此一起进入加载界面。更新 options 是带默认值的完整选项请求，不能按局部 PATCH 理解；归一化后参数未改变时保留准备状态。`artworkScopes` 与单人共用范围规则，单独改变曲目范围也会清空准备状态；AT 固定使用全部范围。开局还会检查是否有人在其他活跃比赛中。
 
 房间成员评分牌左侧复用综合评分牌，右侧标注对应难度。房间难度为 IN 时取 IN Infinity，否则取 AT Infinity；从当前计分规则下已完成、已公布的单人 Infinity 记录中按总分取最好成绩，合并 20HP/50HP 以及不同单题时限和曲目范围。没有符合条件的记录时 `best` 为 `null`，不使用多人分数或未公布的个人记录。
 
@@ -243,6 +253,8 @@ GET /api/leaderboards?difficulty=at&healthCapacity=20&roundSeconds=30
 | `match:subscribe` | `{ id }` | `{ ok: true, data: MatchView }` 或 `{ ok: false, error }` |
 
 仅成员/参赛者可订阅；每个连接最多订阅一个房间和一场比赛。`room:state`、`match:state` 为完整快照，Infinity 比赛游标向每人单独发送；写操作统一走 HTTP。加载移除立即发送 `room:removed: { code, matchId, reason }`，撤销房间及公共/个人比赛订阅，不依赖房间队列；客户端清理当前场次、房间标识并返回主菜单。已经开始比赛后的普通离房不撤销历史参赛资格。
+
+`room:chat` 以 `{ code, message }` 向当前房间成员推送新消息。消息带序号和发送者信息。计划内重启随房间一并保存近期聊天记录。
 
 首次握手、每次订阅均验证会话；每 30 秒重新验证已建立连接，注销后的广播权限最多延迟约 30 秒收回。单身份最多三个已建立连接，每个连接每分钟最多 60 次订阅操作。若握手带 Origin，必须匹配配置的 `PUBLIC_ORIGIN`。
 

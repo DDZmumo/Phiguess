@@ -1,0 +1,65 @@
+/*
+ * Shared Phigros-style warnings. Each screen keeps its own placement rules; this file only replaces the
+ * loose orange text with one look: a dark slab, a pink edge, a slanted "!" badge and white copy.
+ * `body` raises specificity so these rules win over the per-screen colour declarations.
+ */
+body :is(.hub-notice,.game-error,.room-notice,.inline-error,.result-publication-error,.alias-compose-notice,
+  .result-loading>p[role=alert],.alias-page>p[role=alert],.proposal-list-content>p[role=status],.fullscreen-error,.room-chat-error,.room-directory-error){
+  --alert-tone:#ef7584;
+  display:flex;align-items:center;gap:.75em;box-sizing:border-box;
+  padding:.55em 1.1em .55em .7em;
+  color:#fff;text-align:left;
+  background:linear-gradient(90deg,#2a0d15f0,#0d1218e6 70%,#0d121800);
+  border-left:3px solid var(--alert-tone);
+  box-shadow:inset 0 1px #ffffff14,inset 0 -1px #ffffff0a;
+  animation:phi-alert-in .32s cubic-bezier(.2,.8,.2,1) both;
+}
+body :is(.hub-notice,.game-error,.room-notice,.inline-error,.result-publication-error,.alias-compose-notice,
+  .result-loading>p[role=alert],.alias-page>p[role=alert],.proposal-list-content>p[role=status],.fullscreen-error,.room-chat-error,.room-directory-error)::before{
+  content:'!';flex:none;display:grid;place-items:center;width:1.7em;height:1.25em;
+  background:var(--alert-tone);color:#1b0a0e;font:700 .9em/1 Saira,Interface,sans-serif;transform:skewX(-15deg);
+}
+/* Informational waits (an unfinished challenge, a pending sign-in) use amber instead of pink. */
+body :is(.proposal-list-content>p[role=status]){--alert-tone:#f2b45c;background:linear-gradient(90deg,#2a200df0,#0d1218e6 70%,#0d121800)}
+
+/* Screens that previously centred or clipped the text */
+body .game-error{white-space:normal}
+body .result-publication-error{justify-content:center;background:linear-gradient(90deg,#0d121800,#2a0d15f0 20%,#2a0d15f0 80%,#0d121800);border-left:0;border-block:1px solid #ef758466}
+body .result-loading>p[role=alert]{font-size:18px}
+body .alias-page>p[role=alert]{margin:10px 25px 0;font-size:14px}
+body .proposal-list-content>p[role=status]{margin:8px 0 12px;font-size:14px}
+body .alias-compose-notice{font-size:16px}
+body .inline-error{margin:12px 0;font-size:15px}
+body .hub-notice{max-height:none;overflow:visible}
+
+/* The reveal error sits inside a skewed artwork tile, so keep it compact. */
+body .result-reveal-error{display:flex;align-items:center;gap:6px;padding:4px 8px;color:#fff;background:#2a0d15e6;border-left:3px solid #ef7584}
+body .result-reveal-error::before{content:'!';display:grid;place-items:center;width:16px;height:13px;background:#ef7584;color:#1b0a0e;font:700 10px/1 Saira,sans-serif}
+
+/* Unfinished-challenge and start failures on the difficulty screen: a full-width band with a slanted action. */
+body .difficulty-notice{
+  left:0;right:0;flex-direction:row;justify-content:center;gap:28px;padding:22px 8%;
+  font-size:24px;color:#fff;
+  background:linear-gradient(90deg,#000000d0,#0a141df0 50%,#000000d0);
+  border-block:2px solid #fff;box-shadow:0 0 60px #000c;
+  animation:phi-alert-band .38s cubic-bezier(.2,.8,.2,1) both;
+}
+body .difficulty-notice p{display:flex;align-items:center;gap:16px;margin:0}
+body .difficulty-notice p::before{content:'!';flex:none;display:grid;place-items:center;width:44px;height:32px;background:#f2b45c;color:#1b0a0e;font:700 22px/1 Saira,sans-serif;transform:skewX(-15deg)}
+/* clip-path keeps the label upright without touching the component markup. */
+body .difficulty-notice button{flex:none;padding:10px 40px;border:0;background:#fff;color:#0b1218;font-size:20px;clip-path:polygon(12px 0,100% 0,calc(100% - 12px) 100%,0 100%);cursor:pointer;transition:background-color .12s linear}
+body .difficulty-notice button:hover{background:#dcecf4}
+body .difficulty-notice button:focus-visible{background:#b9dfee}
+
+@keyframes phi-alert-in{from{opacity:0;transform:translateX(-12px)}}
+@keyframes phi-alert-band{from{opacity:0;transform:scaleY(0)}}
+.reduced-motion :is(.hub-notice,.game-error,.room-notice,.inline-error,.result-publication-error,.alias-compose-notice,.difficulty-notice,.fullscreen-error,p[role=alert]){animation:none}
+@media(prefers-reduced-motion:reduce){body [role=alert],body .difficulty-notice{animation:none}}
+
+/* Hub errors read better as a compact bar than a full-width strip. */
+body .hub-notice{width:fit-content;max-width:100%;min-width:min(480px,100%);font-size:15px;padding-right:2.4em}
+@media(max-aspect-ratio:1/1){body .hub-notice{font-size:20px}}
+/* Sign-in prompts are informational, so they use the amber tone. */
+body .alias-compose-login{display:flex;align-items:center;gap:.7em;width:fit-content;padding:.5em 1.2em .5em .7em;color:#fff;font-size:18px;
+  background:linear-gradient(90deg,#2a200df0,#0d121800);border-left:3px solid #f2b45c;animation:phi-alert-in .32s cubic-bezier(.2,.8,.2,1) both}
+body .alias-compose-login::before{content:'!';flex:none;display:grid;place-items:center;width:1.7em;height:1.25em;background:#f2b45c;color:#1b0a0e;font:700 .9em/1 Saira,sans-serif;transform:skewX(-15deg)}

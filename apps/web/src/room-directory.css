@@ -1,0 +1,72 @@
+.room-directory-content{position:absolute;inset:106px var(--room-side) 52px;display:flex;flex-direction:column;min-width:0}
+.room-directory-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 14px 19px;border-bottom:1px solid #a6c0d025}
+.room-directory-heading h1{margin:0;color:#eef5fc;font-size:31px;font-weight:400}
+.room-directory-heading .slant{min-height:32px;color:#bcd8e8;background:#0a1422;border:1px solid #88b6ce60;font-size:13px}
+.room-directory-heading .slant span{display:flex;align-items:center;gap:8px}
+.room-directory-error{color:#f3b0ac;padding:0 14px;margin:12px 0 0;font-size:13px}
+.room-directory-empty{grid-column:1/-1;padding:38px 12px;text-align:center;color:#b5c4d4;font-size:15px}
+
+/* Two columns of large parallelogram cards. Horizontal padding leaves room for the slanted edges. */
+.room-directory-list{min-height:0;flex:1;padding:18px 26px 12px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:max-content;align-content:start;gap:12px 24px;
+  overflow:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#4a6071 transparent}
+.room-directory-card{--tone:#7c8794;--tone-bg:#7c879426;position:relative;isolation:isolate;display:grid;gap:7px;min-height:156px;padding:12px 30px 12px 32px;color:#e4edf5}
+.room-directory-card[data-difficulty=ez]{--tone:#5cc46e;--tone-bg:#5cc46e1f}
+.room-directory-card[data-difficulty=hd]{--tone:#4d9ad6;--tone-bg:#4d9ad624}
+.room-directory-card[data-difficulty=in]{--tone:#e0364f;--tone-bg:#e0364f24}
+.room-directory-card[data-difficulty=at]{--tone:#b9bfc7;--tone-bg:#ffffff14}
+.room-directory-card::before{content:'';position:absolute;inset:0;z-index:-1;transform:skewX(-12deg);
+  background:linear-gradient(115deg,var(--tone-bg),#091422e6 42%,#071019f0);border:1px solid #8fb9d22e;border-left:4px solid var(--tone);
+  box-shadow:0 10px 30px #0006;transition:border-color .15s,background-color .15s,box-shadow .15s}
+.room-directory-card:hover::before{border-color:#c9e4f266;border-left-color:var(--tone);box-shadow:0 10px 34px #000a,0 0 0 1px #ffffff10}
+.room-directory-card[data-joined=true]::before{border-color:#f2f7fbcc;border-left-color:var(--tone);box-shadow:0 0 0 1px #ffffff40,0 10px 34px #000a}
+.room-directory-card[data-state=playing],.room-directory-card[data-state=full]{color:#c4d0db}
+
+/* Top: difficulty block, mode, status */
+.room-card-top{display:flex;align-items:center;gap:10px;min-width:0}
+.room-directory-difficulty{display:inline-grid;place-items:center;width:46px;height:26px;flex:none;transform:skewX(-12deg);font:600 16px Saira,sans-serif;letter-spacing:.04em;color:#fff;background:var(--tone,#4a414d)}
+.room-directory-difficulty>span{transform:skewX(12deg)}
+.room-directory-difficulty[data-difficulty=at]{color:#10161d}
+.room-card-mode{font-size:14px;color:#eef5fc;white-space:nowrap}
+.room-card-state{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:12px;color:#c8d7e3;white-space:nowrap}
+.room-card-state i{width:8px;height:8px;border-radius:50%;background:#5fd39a;box-shadow:0 0 0 3px #5fd39a2e}
+.room-directory-card[data-state=starting] .room-card-state i{background:#f2b45c;box-shadow:0 0 0 3px #f2b45c2e;animation:room-card-pulse 1s ease-in-out infinite}
+.room-directory-card[data-state=playing] .room-card-state i{background:#6baefe;box-shadow:0 0 0 3px #6baefe2e}
+.room-directory-card[data-state=full] .room-card-state i{background:#8a97a3;box-shadow:none}
+@keyframes room-card-pulse{50%{opacity:.35}}
+
+/* Room code */
+.room-card-code{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 12px;min-width:0}
+.room-card-code small{flex-basis:100%;font:500 10px Saira,sans-serif;letter-spacing:.28em;color:#8fb0c4}
+.room-card-code strong{font:500 23px/1 Saira,'Rajdhani',monospace;letter-spacing:.14em;color:#fff}
+.room-directory-card[data-visibility=private]:not([data-joined=true]) .room-card-code strong{color:#8e9fae;letter-spacing:.22em}
+.room-directory-visibility{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;font-size:12px;color:#c7e7fb;border:1px solid #84d4ff59;align-self:center}
+.room-directory-card[data-visibility=private] .room-directory-visibility{color:#d8c9e6;border-color:#cfc1dd55}
+.room-card-joined{align-self:center;height:22px;padding:0 9px;display:inline-flex;align-items:center;font-size:12px;color:#10202b;background:#f2f7fb}
+
+/* Host and rules */
+.room-directory-host{display:flex;align-items:center;gap:10px;min-width:0}
+.room-directory-host>.avatar-face{flex:none;width:26px;height:26px;overflow:hidden;transform:none}
+.room-directory-host>.avatar-face img{width:100%;height:100%;object-fit:cover;transform:none}
+.room-directory-host>strong{font-weight:400;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.room-card-rules{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.room-card-rules li{height:21px;padding:0 8px;display:inline-flex;align-items:center;font-size:12px;color:#c9d9e5;background:#ffffff0d;border:1px solid #8fb9d22e}
+
+/* Seats and action */
+.room-card-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.room-card-seats{display:flex;align-items:center;gap:9px;color:#b5c7d5;min-width:0}
+.room-card-pips{display:flex;gap:3px}
+.room-card-pips i{width:9px;height:7px;transform:skewX(-12deg);background:#ffffff1c}
+.room-card-pips i[data-filled=true]{background:var(--tone)}
+.room-card-seats b{font:500 15px Saira,sans-serif;color:#eef5fc}
+.room-directory-card .slant{flex:none;white-space:nowrap;min-height:32px;padding:4px 15px;font-size:13px}
+.room-directory-card .slant>span{display:flex;align-items:center;justify-content:center;gap:7px}
+.room-directory-card .slant:disabled{background:#192633;color:#97a9b8}
+
+.reduced-motion .room-card-state i{animation:none}
+@media(prefers-reduced-motion:reduce){.room-card-state i{animation:none}}
+@media(max-aspect-ratio:1/1){
+  .room-directory-content{inset-inline:8%}
+  .room-directory-list{grid-template-columns:repeat(2,minmax(0,1fr));padding-inline:22px}
+}
+.room-card-seats b{white-space:nowrap}
+.room-card-seats{flex:none}

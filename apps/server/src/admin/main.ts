@@ -8,6 +8,7 @@ import {resolve} from 'node:path';
 import {z} from 'zod';
 import {HttpException} from '@nestjs/common';
 import {Db} from '../db';
+import {AliasSubmissionBanInput,LiftSubmissionBanInput,liftSubmissionBan,listSubmissionBans,setSubmissionBan} from '../alias-submission-bans';
 import {configuration} from '../config';
 import {migrate} from '../../../../tools/migrate';
 import {Control,AdminError} from './control';
@@ -20,9 +21,18 @@ export async function startAdmin(){
   const password=process.env.PHIGUESS_ADMIN_PASSWORD_FILE?(await readFile(process.env.PHIGUESS_ADMIN_PASSWORD_FILE,'utf8')).trim():process.env.PHIGUESS_ADMIN_PASSWORD;
   if(!password||password.length<16)throw Error('Configure a private admin password of at least 16 characters');
   const digest=(s:string)=>createHash('sha256').update(s).digest();
-  const accounts=process.env.PHIGUESS_ADMIN_ACCOUNTS_FILE?z.array(z.object({name:z.string(),salt:z.string().regex(/^[a-f0-9]{32}$/),hash:z.string().regex(/^[a-f0-9]{64}$/)})).parse(JSON.parse(await readFile(process.env.PHIGUESS_ADMIN_ACCOUNTS_FILE,'utf8'))):[];
+  const primaryAdmin=process.env.PHIGUESS_ADMIN_USER||'admin';
+  const accounts=process.env.PHIGUESS_ADMIN_ACCOUNTS_FILE?z.array(z.object({name:z.string(),salt:z.string().regex(/^[a-f0-9]{32}$/),hash:z.string().regex(/^[a-f0-9]{64}$/),
+    playerId:z.string().uuid().transform(id=>id.toLowerCase()).optional()})).parse(JSON.parse(await readFile(process.env.PHIGUESS_ADMIN_ACCOUNTS_FILE,'utf8'))):[];
+  const aliasModerators=new Set<string>();
+  const seenAdminNames=new Set([primaryAdmin]);
+  for(const {name,playerId} of accounts){
+    if(seenAdminNames.has(name))continue;
+    seenAdminNames.add(name);
+    if(playerId)aliasModerators.add(playerId);
+  }
   const secret=digest(password),port=z.coerce.number().int().min(1).max(65535).parse(process.env.PHIGUESS_ADMIN_PORT??3020);
-  const app=express(),db=new Db(),control=new Control(db,config.GENERATED_ASSET_DIR);
+  const app=express(),db=new Db(),control=new Control(db,config.GENERATED_ASSET_DIR,aliasModerators);
   const sessions=new Map<string,number>(),sessionLife=8*3600_000;
   const cookie={path:'/admin',httpOnly:true,sameSite:'strict' as const,secure:origin.protocol==='https:'};
   const session=(header:string='')=>header.match(/(?:^|;\s*)phiguess_admin=([a-f0-9]{64})(?:;|$)/)?.[1]??'';
@@ -40,7 +50,7 @@ export async function startAdmin(){
   app.post('/admin/api/login',rateLimit({windowMs:15*60000,limit:20,skipSuccessfulRequests:true,standardHeaders:'draft-8',legacyHeaders:false,message:{message:'尝试过多，请稍后重试'}}),(req,res)=>{
     const input=z.object({name:z.string().max(80),password:z.string().max(512)}).parse(req.body);
     const account=accounts.find(a=>a.name===input.name);
-    const valid=input.name===(process.env.PHIGUESS_ADMIN_USER||'admin')?timingSafeEqual(digest(input.password),secret):
+    const valid=input.name===primaryAdmin?timingSafeEqual(digest(input.password),secret):
       account&&timingSafeEqual(scryptSync(input.password,account.salt,32),Buffer.from(account.hash,'hex'));
     if(!valid)throw new AdminError(401,'管理员账号或密码错误');
     const token=randomBytes(32).toString('hex');sessions.delete(session(req.headers.cookie));
@@ -62,9 +72,20 @@ export async function startAdmin(){
   });
   app.get('/admin/api/proposals',async(_req,res)=>res.json(await control.proposals()));
   app.post('/admin/api/proposals/:id',async(req,res)=>{
-    const {action}=z.object({action:z.enum(['close','revoke'])}).parse(req.body);
+    const {action}=z.object({action:z.enum(['close','revoke','reopen','delete'])}).parse(req.body);
     const id=z.string().uuid().parse(req.params.id);await control.moderate(id,action);
     console.info('Admin proposal',action,id);res.json({ok:true});
+  });
+  app.post('/admin/api/proposals/:id/submission-ban',async(req,res)=>{
+    const id=z.string().uuid().parse(req.params.id),input=AliasSubmissionBanInput.parse(req.body);
+    const result=await setSubmissionBan(db,id,input);
+    console.info('Admin alias submission ban',input.scope,input.blocked,id);
+    res.json({ok:true,...result});
+  });
+  app.get('/admin/api/submission-bans',async(_req,res)=>res.json(await listSubmissionBans(db)));
+  app.post('/admin/api/submission-bans/lift',async(req,res)=>{
+    const input=LiftSubmissionBanInput.parse(req.body);await liftSubmissionBan(db,input);
+    console.info('Admin lifted alias submission ban',input.scope,input.target);res.json({ok:true});
   });
   app.post('/admin/api/matches/:id/interrupt',async(req,res)=>{
     const id=z.string().uuid().parse(req.params.id);await control.interrupt(id);console.info('Admin interrupted match',id);res.json({ok:true});

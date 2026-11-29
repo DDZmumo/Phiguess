@@ -30,8 +30,8 @@ class RestartRequests implements NestInterceptor {
   }
 }
 
-export async function startServer() {
-  const app=await NestFactory.create(AppModule,{bodyParser:false});
+export async function startServer(aliasModerators:ReadonlySet<string>=new Set()) {
+  const app=await NestFactory.create(AppModule.withAliasModerators(aliasModerators),{bodyParser:false});
   configureApp(app);
   const games=app.get(GamesService),rooms=app.get(RoomsService),gateway=app.get(RealtimeGateway);
   const requests=new RestartRequests();

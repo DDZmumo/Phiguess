@@ -1,0 +1,5 @@
+if ($phiguess_public_oss_redirect) {
+    add_header Cache-Control "public, max-age=300" always;
+    add_header Access-Control-Allow-Origin "*" always;
+    return 302 https://static.phiguess.cn$phiguess_public_oss_redirect;
+}

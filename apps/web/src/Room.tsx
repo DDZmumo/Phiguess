@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, ArrowLeft, ArrowRight, Plus, Minus, X, Crown } from 'lucide-react';
-import { INFINITY_ROUNDS, ROOM_MATCH_SECONDS, normalizeChallengeSettings, resolveHealthCapacity, roundCountChoices, roundTimeChoices, type Difficulty, type RoomOptions, type MatchView, type RoomView, type RoomPerformanceView } from '../../../packages/contracts/src';
+import { INFINITY_ROUNDS, ROOM_MATCH_SECONDS, normalizeChallengeSettings, resolveHealthCapacity, roundCountChoices, roundTimeChoices, type Difficulty, type RoomChatMessage, type RoomOptions, type MatchView, type RoomView, type RoomPerformanceView, type RoomVisibility } from '../../../packages/contracts/src';
 import {performanceBadgeTotals} from '../../../packages/game-core/src';
 import { api, ApiError, errorMessage } from './api';
 import { go, useLive, useReducedMotion } from './hooks';
@@ -12,11 +12,14 @@ import {BlueSweep} from './BlueSweep';
 import {PerformanceBadge} from './PerformanceBadge';
 import {RoomHostEffects} from './RoomHostEffects';
 import {RoomSummary} from './RoomSummary';
+import {RoomChat} from './RoomChat';
 import {useRoomNavigationFade} from './use-room-navigation-fade';
 import {useCover} from './Showcase';
 import {playSound} from './sound';
 import {copyText} from './clipboard';
 import './room-options.css';
+
+const roomTabs=[['room','房间'],['challenge','房间设置'],['settings','游玩设置'],['chat','聊天']] as const;
 
 function returnFromMissingRoom(code:string,roomEpoch:number,token:string) {
   const current=useStore.getState();
@@ -35,7 +38,8 @@ function RoomCodeDisplay({code,copied,onCopy}:{code:string;copied:boolean;onCopy
 }
 
 export function Room({code}:{code:string}) {
-  const {data:room,setData:setRoomView,error:loadError,errorStatus,connected}=useLive<RoomView>('room',code),session=useStore(s=>s.session)!,membershipEpoch=useStore(s=>s.roomEpoch);
+  const incomingChat=useRef<((message:RoomChatMessage)=>void)|null>(null);
+  const {data:room,setData:setRoomView,error:loadError,errorStatus,connected}=useLive<RoomView>('room',code,message=>incomingChat.current?.(message)),session=useStore(s=>s.session)!,membershipEpoch=useStore(s=>s.roomEpoch);
   const cover=useCover(),isHost=room?.hostId===session.user.id;
   const ownReady=room?.players.find(player=>player.id===session.user.id)?.ready??false;
   const playerCount=room?.players.length??0,readyCount=room?.players.filter(player=>player.ready).length??0;
@@ -43,26 +47,26 @@ export function Room({code}:{code:string}) {
   const [playerLimit,setPlayerLimit]=useState(maxPlayers),capacityDragging=useRef(false);
   useEffect(()=>{if(!capacityDragging.current)setPlayerLimit(maxPlayers);},[maxPlayers]);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[copied,setCopied]=useState(false);
-  const [tab,setTab]=useState<'room'|'challenge'|'settings'>('room'),[leaveArmed,setLeaveArmed]=useState(false);
+  const [tab,setTab]=useState<typeof roomTabs[number][0]>('room'),[leaveArmed,setLeaveArmed]=useState(false);
   const [managedPlayer,setManagedPlayer]=useState<string|null>(null);
   const [hostNotice,setHostNotice]=useState<string|null>(null),[pageVisible,setPageVisible]=useState(()=>!document.hidden);
   const [performances,setPerformances]=useState<RoomPerformanceView|null>(null),[performanceFailed,setPerformanceFailed]=useState(false);
   const performanceDifficulty=room?.options.difficulty==='in'?'in':'at',performanceRoster=room?.players.map(player=>player.id).join(',')??'';
   useEffect(()=>{
     setPerformances(null);setPerformanceFailed(false);
-    if(!performanceRoster||!connected||room?.matchId)return;
+    if(!performanceRoster||room?.matchId)return;
     const controller=new AbortController();
     void api<RoomPerformanceView>(`rooms/${code}/performances`,'GET',undefined,controller.signal).then(value=>{if(!controller.signal.aborted)setPerformances(value);}).catch(()=>{if(!controller.signal.aborted)setPerformanceFailed(true);});
     return()=>controller.abort();
   },[code,performanceDifficulty,performanceRoster,connected,room?.matchId]);
   const scopeChoices=[['main','主线'],['non-main','非主线'],['removed','已删除'],['april-fools','愚人节']] as const;
   const selectedScopes=room?.options.difficulty==='at'?scopeChoices.map(([key])=>key):room?.options.artworkScopes??scopeChoices.map(([key])=>key);
-  const root=useRef<HTMLElement>(null),roomPanel=useRef<HTMLDivElement>(null),challengePanel=useRef<HTMLDivElement>(null),settingsPanel=useRef<HTMLDivElement>(null),leaveButton=useRef<HTMLButtonElement>(null);
-  const reduce=useReducedMotion(),navIndex=tab==='room'?0:tab==='challenge'?1:2;
+  const root=useRef<HTMLElement>(null),roomPanel=useRef<HTMLDivElement>(null),challengePanel=useRef<HTMLDivElement>(null),settingsPanel=useRef<HTMLDivElement>(null),chatPanel=useRef<HTMLDivElement>(null),leaveButton=useRef<HTMLButtonElement>(null);
+  const reduce=useReducedMotion(),navIndex=roomTabs.findIndex(([id])=>id===tab);
   const roomFade=useRoomNavigationFade(reduce);
   const [launchPhase,setLaunchPhase]=useState<'idle'|'fading'|'loading'>('idle'),launchShade=useRef<HTMLDivElement>(null);
   const [activeMatchId,setActiveMatchId]=useState<string|null>(null);
-  const {phase:tabPhase,prepare:prepareTab}=useSlidingTabs(root,[roomPanel,challengePanel,settingsPanel],navIndex,reduce);
+  const {phase:tabPhase,prepare:prepareTab}=useSlidingTabs(root,[roomPanel,challengePanel,settingsPanel,chatPanel],navIndex,reduce);
   useEffect(()=>{
     const id=room?.matchId;setActiveMatchId(null);if(!id)return;
     const controller=new AbortController();
@@ -133,6 +137,12 @@ export function Room({code}:{code:string}) {
     try{const next={...room.options,...options},normalized={...next,...normalizeChallengeSettings(next.difficulty,next.rounds,next.roundSeconds)};await api<RoomView>(`rooms/${code}/options`,'POST',normalized);const {maxPlayers:limit,matchSeconds:duration,...preferences}=normalized;useStore.getState().updatePreferences(preferences);playSound('ui.select');}
     catch(e){handleError(e);}finally{setBusy(false);}
   }
+  async function changeVisibility(visibility:RoomVisibility){
+    if(!room||!isHost||busy||room.visibility===visibility)return;
+    setBusy(true);setError('');
+    try{const updated=await api<RoomView>(`rooms/${code}/visibility`,'POST',{visibility});setRoomView(updated);playSound('ui.select');}
+    catch(error){handleError(error);}finally{setBusy(false);}
+  }
   function commitPlayerLimit(value:number){
     capacityDragging.current=false;if(busy||!isHost)return;
     const next=Math.max(2,playerCount,Math.min(8,Math.round(value)));setPlayerLimit(next);
@@ -158,8 +168,8 @@ export function Room({code}:{code:string}) {
     <div className="room-lobby-backdrop" aria-hidden="true"/>
     <button ref={leaveButton} className={`back-button room-leave ${leaveArmed?'leave-armed':''}`} type="button" aria-label={leaveArmed?'确认离开房间':'离开房间'} aria-expanded={leaveArmed} disabled={busy||!room} onClick={()=>{if(!leaveArmed){setLeaveArmed(true);playSound('ui.select');return;}playSound('ui.back');void action('leave');}}><ArrowLeft size={38} strokeWidth={1.3}/><span className="room-leave-label">离开？</span></button>
     <nav className="hub-nav room-nav" aria-label="房间导航">
-      {(['room','challenge','settings'] as const).map((value,index)=><button key={value} className={tab===value?'active':''} aria-current={tab===value?'page':undefined} onClick={()=>switchTab(value)}><span>{['房间','房间设置','游玩设置'][index]}</span></button>)}
-      <div className="hub-nav-active" aria-hidden="true" style={{clipPath:`inset(0 ${(2-navIndex)*100/3}% 0 ${navIndex*100/3}%)`}}><span>房间</span><span>房间设置</span><span>游玩设置</span></div>
+      {roomTabs.map(([value,label])=><button key={value} className={tab===value?'active':''} aria-current={tab===value?'page':undefined} onClick={()=>switchTab(value)}><span>{label}</span></button>)}
+      <div className="hub-nav-active" aria-hidden="true" style={{clipPath:`inset(0 ${(roomTabs.length-1-navIndex)*100/roomTabs.length}% 0 ${navIndex*100/roomTabs.length}%)`}}>{roomTabs.map(([value,label])=><span key={value}>{label}</span>)}</div>
     </nav>
     <div className="hub-content room-lobby-layout">
         <div ref={roomPanel} className="hub-tab-panel room-tab-panel" aria-hidden={tab!=='room'} inert={tab!=='room'||tabPhase!=='idle'}>
@@ -168,6 +178,12 @@ export function Room({code}:{code:string}) {
           <h1>多人房间<span>MULTIPLAYER</span></h1>
           <p role="status"><i className={connected?'connected':''} aria-hidden="true"/>{!connected?'正在连接房间…':room?.matchId?'挑战已开始':allReady?'所有玩家已准备就绪':'等待玩家准备'}</p>
         </header>
+        <div className="room-visibility">
+          <div role="group" aria-label="房间可见性">
+            {([['public','公开'],['private','私密']] as const).map(([value,label])=><button type="button" key={value} aria-pressed={(room?.visibility??'private')===value} disabled={!room||!isHost||busy} onClick={()=>void changeVisibility(value)}><span>{label}</span></button>)}
+          </div>
+          <small>{room?.visibility==='public'?'可从房间列表加入':'仅房间码加入'}</small>
+        </div>
         {roomCode}
       </div>
 
@@ -221,6 +237,9 @@ export function Room({code}:{code:string}) {
           </section>
         </div>
         <div ref={settingsPanel} className="hub-tab-panel room-tab-panel room-settings-panel" aria-hidden={tab!=='settings'} inert={tab!=='settings'||tabPhase!=='idle'}><SettingsPanel headerAction={roomCode}/></div>
+        <div ref={chatPanel} className="hub-tab-panel room-tab-panel room-chat-panel" aria-hidden={tab!=='chat'} inert={tab!=='chat'||tabPhase!=='idle'}>
+          <RoomChat active={tab==='chat'&&tabPhase==='idle'} connected={connected} room={room} performances={performances} incoming={incomingChat}/>
+        </div>
       {(error||loadError)&&<p className="room-notice" role="alert">{error||loadError}</p>}
     </div>
     <p className={`room-host-notice ${hostNotice&&tab==='room'?'is-visible':''}`} role="status" aria-hidden={!hostNotice||tab!=='room'}>你已成为房主</p>

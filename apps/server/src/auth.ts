@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'no
 import {promisify} from 'node:util';
 import type { Request } from 'express';
 import { Db } from './db';
+import {assertAllowedText} from './blocked-text';
 
 export interface User { id: string; name: string; avatarUrl?:string|null; accountType?:'guest'|'account' }
 const derivePassword=promisify(scrypt);
@@ -17,6 +18,7 @@ export type AuthRequest = Request & { user: User };
 export class AuthService {
   constructor(private readonly db: Db) {}
   async createGuest(name: string) {
+    assertAllowedText(name,'name');
     const id = randomUUID();
     const token = randomBytes(32).toString('base64url');
     const expiresAt = new Date(Date.now() + 30 * 86400_000);
@@ -30,7 +32,10 @@ export class AuthService {
     name=name.normalize('NFKC').trim();const loginName=name.toLowerCase();
     let row=(await this.db.query('SELECT id,password_hash FROM users WHERE login_name=$1',[loginName])).rows[0];
     let candidate:string|undefined;
-    if(!row)candidate=await passwordHash(password);
+    if(!row){
+      assertAllowedText(name,'name');
+      candidate=await passwordHash(password);
+    }
     return this.db.transaction(async sql=>{
       if(!row){
         const inserted=(await sql.query('INSERT INTO users(id,name,login_name,password_hash) VALUES($1,$2,$3,$4) ON CONFLICT(login_name) DO NOTHING RETURNING id,password_hash',[randomUUID(),name,loginName,candidate])).rows[0];
@@ -41,7 +46,8 @@ export class AuthService {
       if(format!=='scrypt'||!salt||!stored||stored.length!==128)throw new UnauthorizedException('Invalid player name or password');
       const key=await derivePassword(password,salt,64) as Buffer;
       if(!timingSafeEqual(key,Buffer.from(stored,'hex')))throw new UnauthorizedException('Invalid player name or password');
-      const account=(await sql.query('SELECT suspended,login_name,password_hash FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',[row.id])).rows[0];
+      const account=(await sql.query(`SELECT suspended AND (suspended_until IS NULL OR suspended_until>statement_timestamp()) AS suspended,
+        login_name,password_hash FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,[row.id])).rows[0];
       if(!account||account.password_hash!==row.password_hash||account.login_name!==loginName)throw new UnauthorizedException('Invalid player name or password');
       if(account.suspended)throw new UnauthorizedException('账号已封禁');
       const token=randomBytes(32).toString('base64url'),expiresAt=new Date(Date.now()+30*86400_000);
@@ -64,7 +70,9 @@ export class AuthService {
   async authenticate(token: unknown): Promise<User> {
     if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new UnauthorizedException();
     const { rows } = await this.db.query<User>(
-      `SELECT u.id,u.name,CASE WHEN u.password_hash IS NULL THEN 'guest' ELSE 'account' END AS "accountType",CASE WHEN u.avatar_key IS NOT NULL THEN '/api/users/'||u.id||'/avatar?v='||u.avatar_key END AS "avatarUrl" FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND NOT u.suspended`, [this.hash(token)]);
+      `SELECT u.id,u.name,CASE WHEN u.password_hash IS NULL THEN 'guest' ELSE 'account' END AS "accountType",CASE WHEN u.avatar_key IS NOT NULL THEN '/api/users/'||u.id||'/avatar?v='||u.avatar_key END AS "avatarUrl"
+        FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.deleted_at IS NULL
+        AND (NOT u.suspended OR u.suspended_until<=statement_timestamp())`, [this.hash(token)]);
     if (!rows[0]) throw new UnauthorizedException();
     return rows[0];
   }
@@ -79,6 +87,7 @@ export class AuthService {
   }
   async rename(id:string,name:string) {
     name=name.normalize('NFKC').trim();
+    assertAllowedText(name,'name');
     try{const r=await this.db.query('UPDATE users SET name=$2,login_name=CASE WHEN login_name IS NULL THEN NULL ELSE $3 END WHERE id=$1 AND deleted_at IS NULL RETURNING id',[id,name,name.toLowerCase()]);if(!r.rows.length)throw new ConflictException('玩家不存在');}
     catch(error){if((error as {code?:string}).code==='23505')throw new ConflictException('Player name already registered');throw error;}
     return (await this.db.query(`SELECT ${userColumns} FROM users WHERE id=$1`,[id])).rows[0];

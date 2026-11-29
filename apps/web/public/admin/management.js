@@ -28,6 +28,7 @@ function resetManagement(){
 }
 function showManagement(id){
   clearTimeout(searchTimer);manageRequest++;manageTab=managementViews[id]?id:null;
+  if(playerBanView)setPlayerBanView(false);el('player-ban-toggle').hidden=id!=='players';
   el('management').hidden=!manageTab;if(!manageTab)return;
   const view=managementViews[id];manageFilter=Object.keys(view.filters)[0];managePage=1;
   manageChapter='';el('management-chapter').value='';el('chapter-field').hidden=!CHAPTER_VIEWS.has(id);
@@ -46,13 +47,16 @@ function collectionRow(data){
   const r=data;
   if(manageTab==='players'){
     const path='manage/players/'+r.id;
-    return mRow([mCell(r.name,r.id),mTag((r.guest?'游客':'注册玩家')+(r.suspended?' · 已封禁':''),r.suspended?'pink':'blue'),mCell(r.games+' 场',r.sessions+' 个有效会话'),mCell(formatClock(r.created_at)),
+    const identity=r.guest?'游客':'注册玩家';
+    const playerState=r.suspended?h('div',{class:'cell',role:'cell'},h('span',{class:'tag','data-tone':'pink'},identity+' · 已封禁'),
+      h('small',{class:'proposal-ban-period',title:'封禁'+formatBanUntil(r.suspended_until)},r.suspended_until?banShort(r.suspended_until)+' 解封':'永久封禁')):mTag(identity,'blue');
+    return mRow([mCell(r.name,r.id),playerState,mCell(r.games+' 场',r.sessions+' 个有效会话'),mCell(formatClock(r.created_at)),
       mActions(mButton('改名',()=>ask({kind:'PLAYER / 玩家',title:'修改玩家名',detail:r.guest?r.name+' · 游客':r.name+' · 注册玩家将使用新名字登录。',path,body:{},field:{key:'name',label:'玩家名',value:r.name,max:24},confirm:'保存'})),
         r.guest?null:mButton('重置密码',()=>ask({kind:'PLAYER / 玩家',title:'重置玩家密码',detail:r.name+' 的现有登录会话将失效。',path,body:{},
           field:{key:'password',type:'password',label:'新密码（8–128 位）',minLength:8,max:128},confirm:'重置密码'})),
         mButton(r.suspended?'解封':'封禁',()=>ask({kind:'PLAYER / 玩家',title:r.suspended?'解封玩家？':'封禁玩家？',
           detail:r.name+(r.suspended?' 的封禁将解除。':' 的会话将失效。')+(r.guest?'游客退出后无法使用密码找回此身份。':''),
-          path,body:{suspended:!r.suspended},danger:!r.suspended}),!r.suspended),
+          path,body:{suspended:!r.suspended},danger:!r.suspended,chooseBanDuration:!r.suspended,confirm:r.suspended?'解封玩家':'封禁玩家'}),!r.suspended),
         mButton(r.guest?'删除游客':'删除玩家',()=>ask({kind:'PLAYER / 玩家',title:'删除'+(r.guest?'游客':'注册玩家')+'？',
           detail:r.name+'（'+r.id+'）。将清除身份资料、登录凭据和榜单记录。历史对局和投票保留为匿名记录，无法恢复账号。',path,body:{action:'delete',expectedName:r.name},danger:true,confirm:'确认删除'}),true))]);
   }
@@ -84,8 +88,38 @@ function collectionRow(data){
     mActions(mButton('编辑别名',()=>ask({kind:'COMMUNITY / 社区别名',title:'编辑社区别名',detail:'《'+r.title+'》的新对局将采用修订后的别名。',
       path:'manage/aliases/community/'+r.id,body:{previous:r.alias},field:{key:'alias',label:'别名',value:r.alias,max:40},confirm:'保存'})))]);
 }
+/* ---------- Player ban list: same cards as the submission ban list ---------- */
+let playerBanView=false,playerBans=[];
+async function loadPlayerBans(){
+  try{const rows=await api('manage/player-bans');if(signed&&manageTab==='players'){playerBans=rows;drawPlayerBans();}}
+  catch(error){if(playerBanView)toast(error.message,'error');}
+}
+function drawPlayerBans(){
+  el('player-ban-count').textContent=String(playerBans.length);el('player-ban-count').dataset.zero=String(!playerBans.length);
+  if(!playerBanView)return;
+  const q=el('management-search').value.trim().toLowerCase();
+  const rows=playerBans.filter(p=>!q||[p.name,p.id].some(value=>String(value).toLowerCase().includes(q)));
+  el('player-ban-list').replaceChildren(banSection('封禁玩家',rows.length,rows.map(p=>h('article',{class:'ban-card'},
+    h('div',{class:'ban-card-head'},h('strong',null,p.name),h('span',{class:'tag','data-tone':p.guest?undefined:'blue'},p.guest?'游客':'注册玩家'),banTag(p.expiresAt),
+      h('button',{type:'button',class:'ghost',onclick:()=>ask({kind:'PLAYER / 玩家',title:'解封玩家？',detail:`${p.name} 的封禁将解除，可以重新登录。`,
+        path:'manage/players/'+p.id,body:{suspended:false},confirm:'解封玩家'})},h('span',null,'解封'))),
+    copyChip('UUID',p.id),
+    h('small',{class:'muted'},`${p.games} 场对局 · 创建于 ${formatClock(p.createdAt)}`))),q?'没有匹配的封禁玩家。':'当前没有被封禁的玩家。'));
+}
+function setPlayerBanView(value){
+  playerBanView=value;
+  el('player-ban-toggle').setAttribute('aria-pressed',String(value));el('player-ban-label').textContent=value?'返回玩家列表':'封禁名单';
+  el('management-filters').hidden=value;el('management-table').hidden=value;el('player-ban-list').hidden=!value;
+  if(value)el('management-pager').hidden=true;
+  el('page-size').closest('label').hidden=value;
+  el('management-search').placeholder=value?'搜索封禁玩家名或 ID':managementViews.players.placeholder;
+  if(value){drawPlayerBans();void loadPlayerBans();}else void reloadManagement();
+}
+
 async function reloadManagement(){
   clearTimeout(searchTimer);const request=++manageRequest;if(!manageTab||!signed)return;
+  if(manageTab==='players')void loadPlayerBans();
+  if(playerBanView)return;
   const tab=manageTab,source=manageFilter,library=tab==='aliasLib',synced=library&&source==='synced';
   const view=managementViews[tab],columns=library?(synced?['歌曲 / 曲师','同步别名']:['别名','歌曲','投稿人','操作']):view.columns;
   const table=el('management-table');
@@ -111,7 +145,8 @@ async function reloadManagement(){
   }catch(error){if(request===manageRequest&&signed)table.replaceChildren(h('div',{class:'empty',role:'alert'},error.message));}
 }
 document.addEventListener('DOMContentLoaded',()=>{
-  el('management-search').oninput=()=>{clearTimeout(searchTimer);manageRequest++;managePage=1;searchTimer=setTimeout(reloadManagement,180);};
+  el('player-ban-toggle').onclick=()=>setPlayerBanView(!playerBanView);
+  el('management-search').oninput=()=>{if(playerBanView){drawPlayerBans();return;}clearTimeout(searchTimer);manageRequest++;managePage=1;searchTimer=setTimeout(reloadManagement,180);};
   el('management-refresh').onclick=reloadManagement;
   const goTo=target=>{managePage=Math.min(Math.max(1,target),managePages);void reloadManagement();};
   el('prev-page').onclick=()=>goTo(managePage-1);el('next-page').onclick=()=>goTo(managePage+1);

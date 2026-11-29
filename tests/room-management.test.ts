@@ -12,7 +12,7 @@ import {GamesService} from '../apps/server/src/games';
 import {RoomsService} from '../apps/server/src/rooms';
 import {Events} from '../apps/server/src/events';
 import {migrate} from '../tools/migrate';
-import {RoomOptions,RULES_VERSION,type RoomRemovalNotice} from '../packages/contracts/src';
+import {ROOM_CHAT_HISTORY_LIMIT,RoomOptions,RULES_VERSION,type RoomChatEvent,type RoomDirectoryEntry,type RoomRemovalNotice} from '../packages/contracts/src';
 
 test('room moderation, ownership and song scopes',{timeout:90000},async t=>{
  const databaseUrl=process.env.DATABASE_URL!,admin=new Db(),schema=`room_manage_${randomUUID().replaceAll('-','')}`;await admin.query(`CREATE SCHEMA "${schema}"`);const isolated=new URL(databaseUrl);isolated.searchParams.set('options',`-c search_path=${schema}`);process.env.DATABASE_URL=isolated.toString();
@@ -29,6 +29,66 @@ test('room moderation, ownership and song scopes',{timeout:90000},async t=>{
   async function setup(){const users=await Promise.all(['Host','Guest','Third','Outsider'].map(name=>auth.createGuest(name))),room=await rooms.create(users[0]!.user,RoomOptions.parse({difficulty:'hd',rounds:1,healthCapacity:20}));await rooms.join(room.code,users[1]!.user);await rooms.join(room.code,users[2]!.user);return {users,code:room.code};}
   async function post(code:string,action:string,token:string,userId:string,extra={}){const response=await fetch(base+`/api/rooms/${code}/${action}`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({userId,...extra})});return {status:response.status,body:await response.json() as any};}
   async function connect(token:string,code:string){const socket=io(base,{auth:{token},transports:['websocket'],reconnection:false});sockets.push(socket);await new Promise<void>((resolve,reject)=>{socket.once('connect',()=>resolve());socket.once('connect_error',reject);});assert.equal((await socket.timeout(3000).emitWithAck('room:subscribe',{code})).ok,true);return socket;}
+  async function request(path:string,token?:string,body?:unknown){
+   const res=await fetch(`${base}/api/${path}`,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:`Bearer ${token}`}:{}) ,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
+   return {status:res.status,body:await res.json() as any};
+  }
+  await t.test('room directory lists private rooms safely and checks visibility again when joining',async()=>{
+   const [host,guest,other]=await Promise.all(['Directory Host','Directory Guest','Directory Observer'].map(name=>auth.createGuest(name)));
+   const created=await rooms.create(host!.user,RoomOptions.parse({difficulty:'hd',rounds:1,maxPlayers:2})),code=created.code;
+   const directory=async()=>{
+    const {status,body}=await request('rooms',other!.token);assert.equal(status,200);
+    const entry=(body as RoomDirectoryEntry[]).find(room=>room.host.name===host!.user.name)!;
+    // Public rooms show their code to everyone; a private room's code never reaches non-members.
+    if(entry.visibility==='private')assert(!JSON.stringify(body).includes(code));else assert.equal(entry.code,code);
+    return entry;
+   };
+   assert.equal(created.visibility,'private');assert.equal((await request('rooms')).status,401);
+   const listed=await directory();assert.equal(listed.visibility,'private');assert.equal(listed.status,'waiting');assert.equal(listed.playerCount,1);
+   assert.equal(listed.roundSeconds,30);assert.equal(listed.healthCapacity,created.options.healthCapacity);assert.equal(listed.code,undefined);
+   assert.equal((await request('rooms',host!.token)).body.find((room:RoomDirectoryEntry)=>room.id===listed.id).code,code);
+   const join=`rooms/listed/${listed.id}/join`,privacy=`rooms/${code}/visibility`;
+   assert.equal((await request(join,guest!.token,{})).status,403);
+   assert.equal((await request(`rooms/${code}/join`,guest!.token,{})).status,201);
+   assert.equal((await request(privacy,guest!.token,{visibility:'public'})).status,403);
+   await rooms.leave(code,guest!.user.id);await rooms.ready(code,host!.user.id,true);
+   assert.equal((await request(privacy,host!.token,{visibility:'invalid'})).status,400);
+   const changed=await request(privacy,host!.token,{visibility:'public'});
+   assert.equal(changed.status,201);assert.equal(changed.body.players[0].ready,true);
+   assert.equal((await directory()).id,listed.id);assert.equal((await directory()).visibility,'public');
+   const joined=await request(join,guest!.token,{});assert.equal(joined.status,201);assert.equal(joined.body.code,code);
+   assert.equal((await request(join,guest!.token,{})).body.players.length,2);
+   assert.equal((await request(join,other!.token,{})).status,409);
+   await rooms.ready(code,guest!.user.id,true);await rooms.start(code,host!.user.id,true);
+   assert.equal((await directory()).status,'playing');assert.equal((await request(join,other!.token,{})).status,409);
+   await request(privacy,host!.token,{visibility:'private'});
+   assert.equal((await directory()).visibility,'private');assert.equal((await request(join,other!.token,{})).status,403);
+  });
+  await t.test('room chat authorizes members, delivers once and revokes delivery when kicked',async()=>{
+   const {users:[host,guest,third,outsider],code}=await setup();
+   const sender=await auth.login('Registered Chat Tester','fixture-password');await rooms.join(code,sender.user);
+   const socket=await connect(guest!.token,code),hostSocket=await connect(host!.token,code);
+   const guestEvents:RoomChatEvent[]=[];socket.on('room:chat',event=>guestEvents.push(event));
+   const chat=`rooms/${code}/chat`,message={requestId:randomUUID(),text:'你好，房间！'};
+   assert.equal((await request(chat,outsider!.token)).status,403);
+   assert.equal((await request(chat,outsider!.token,message)).status,403);
+   assert.equal((await request(chat,sender.token,{...message,text:'   '})).status,400);
+   assert.equal((await request(chat,sender.token,{...message,text:'F.u.c.k'})).body.code,'BLOCKED_TEXT');
+   const arrived=new Promise<RoomChatEvent>((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Chat event missing')),3000);hostSocket.once('room:chat',event=>{clearTimeout(timer);resolve(event);});});
+   const sent=await request(chat,sender.token,message);assert.equal(sent.status,201);
+   assert.deepEqual(await arrived,{code,message:sent.body});
+   assert.equal(sent.body.sequence,1);assert.equal(sent.body.author.id,sender.user.id);assert.equal(sent.body.author.accountType,'account');assert.equal(sent.body.author.role,'player');
+   assert.deepEqual((await request(chat,sender.token,message)).body,sent.body);
+   assert.equal((await request(chat,sender.token,{...message,text:'Edited'})).status,409);
+   assert.equal((await request(chat,sender.token,{requestId:randomUUID(),text:'Too fast'})).status,429);
+   assert.deepEqual((await request(chat,guest!.token)).body,[sent.body]);
+   assert.equal(guestEvents.length,1);
+   await rooms.kick(code,host!.user.id,guest!.user.id);
+   const hostMessage=await request(chat,host!.token,{requestId:randomUUID(),text:'房主的消息'});assert.equal(hostMessage.body.author.role,'host');
+   assert.equal((await request(chat,guest!.token)).status,403);
+   await new Promise(resolve=>setTimeout(resolve,30));assert.equal(guestEvents.length,1);
+   assert.deepEqual((await request(chat,third!.token)).body,[sent.body,hostMessage.body]);
+  });
   await t.test('moderation endpoints validate host authority, membership, target and match phase',async()=>{
    const {users:[host,guest,third,outsider],code}=await setup();for(const action of ['kick','transfer-host']){assert.equal((await post(code,action,guest!.token,third!.user.id)).status,403);assert.equal((await post(code,action,outsider!.token,guest!.user.id)).status,403);assert.equal((await post(code,action,host!.token,host!.user.id)).status,400);assert.equal((await post(code,action,host!.token,randomUUID())).status,404);assert.equal((await post(code,action,host!.token,'invalid')).status,400);assert.equal((await post(code,action,host!.token,guest!.user.id,{unknown:true})).status,400);}
    for(const user of [host,guest,third])await rooms.ready(code,user!.user.id,true);await rooms.start(code,host!.user.id,true);for(const action of ['kick','transfer-host'])assert.equal((await post(code,action,host!.token,guest!.user.id)).status,409);
@@ -66,6 +126,26 @@ test('room moderation, ownership and song scopes',{timeout:90000},async t=>{
     await assert.rejects(rooms.configure(code,guest!.user.id,RoomOptions.parse({...same.options,artworkScopes:['non-main']})),/Only host/);const updated=await rooms.configure(code,host!.user.id,RoomOptions.parse({...same.options,artworkScopes:['non-main']}));assert.deepEqual(updated.options.artworkScopes,['non-main']);assert.ok(updated.players.every(p=>!p.ready));assert.deepEqual(published.at(-1).options.artworkScopes,['non-main']);assert.equal(RoomOptions.safeParse({...updated.options,artworkScopes:['removed']}).success,false);
     for(const user of [host,guest,third])await rooms.ready(code,user!.user.id,true);const match=await rooms.start(code,host!.user.id);const artwork=(await db.query('SELECT a.content_kind,a.removed FROM match_rounds r JOIN artworks a ON a.id=r.artwork_id WHERE r.match_id=$1',[match.id])).rows[0]!;assert.equal(artwork.content_kind,'non-main');assert.equal(artwork.removed,false);
    }finally{events.off('room',observe);}
+  });
+  await t.test('room visibility and bounded chat history survive a checkpoint and old rooms default private',async()=>{
+   const host=await auth.createGuest('Chat checkpoint host');
+   const room=await rooms.create(host.user,RoomOptions.parse({}));await rooms.setVisibility(room.code,host.user.id,'public');
+   const directory=rooms.directory(host.user.id).find(entry=>entry.host.name===host.user.name)!;
+   for(let number=0;number<=ROOM_CHAT_HISTORY_LIMIT;number++){
+    clock+=1000;await rooms.sendChat(room.code,host.user,{requestId:randomUUID(),text:`消息 ${number}`});
+   }
+   const checkpoints=await rooms.pauseForRestart();
+   const restored=new RoomsService(games,new Events());
+   try{
+    restored.resumeRestart(checkpoints);
+    assert.equal(restored.snapshot(room.code,host.user.id).visibility,'public');
+    assert.equal(restored.directory(host.user.id).find(entry=>entry.host.name===host.user.name)?.id,directory.id);
+    const messages=restored.chatHistory(room.code,host.user.id);
+    assert.equal(messages.length,ROOM_CHAT_HISTORY_LIMIT);assert.equal(messages[0]!.text,'消息 1');
+    clock+=1000;assert.equal((await restored.sendChat(room.code,host.user,{requestId:randomUUID(),text:'重启以后'})).sequence,ROOM_CHAT_HISTORY_LIMIT+2);
+    const old={...room,code:'OLD234',touchedAt:clock,visibility:undefined};restored.resumeRestart([old]);
+    assert.equal(restored.snapshot(old.code,host.user.id).visibility,'private');assert.deepEqual(restored.chatHistory(old.code,host.user.id),[]);
+   }finally{restored.onModuleDestroy();}
   });
  }finally{for(const socket of sockets)socket.disconnect();Date.now=realNow;if(app)await app.close();await db.close();process.env.DATABASE_URL=databaseUrl;await admin.query(`DROP SCHEMA "${schema}" CASCADE`);await admin.close();}
 });

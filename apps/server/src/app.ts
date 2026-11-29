@@ -1,4 +1,4 @@
-import { Module, type INestApplication } from '@nestjs/common';
+import { Module, type DynamicModule, type INestApplication } from '@nestjs/common';
 import { json } from 'express';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
@@ -15,10 +15,14 @@ import { RoomsService } from './rooms';
 import { MediaService } from './media';
 import { GeneratedArtworks } from './generated-artworks';
 import { LibraryService } from './library';
-import { AliasProposalsController } from './alias-proposals';
+import { ALIAS_MODERATORS, AliasProposalsController } from './alias-proposals';
 
 @Module({ controllers:[PublicController,GameController,AliasProposalsController], providers:[Db,AuthService,AuthGuard,CatalogService,Events,GeneratedArtworks,GamesService,RoomsService,RealtimeGateway,MediaService,LibraryService] })
-export class AppModule {}
+export class AppModule {
+  static withAliasModerators(ids:ReadonlySet<string>):DynamicModule {
+    return {module:AppModule,providers:[{provide:ALIAS_MODERATORS,useValue:ids}]};
+  }
+}
 export function configureApp(app: INestApplication) {
   const config=configuration();
   app.getHttpAdapter().getInstance().set('trust proxy',config.TRUST_PROXY==='1' ? 1 : false);

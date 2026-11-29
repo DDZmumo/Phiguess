@@ -45,6 +45,17 @@ test('Infinity leaderboards isolate difficulty, HP and time and count exhausted 
   assert.equal(at20.find(p=>p.id===a)?.avatarUrl,`/api/users/${a}/avatar?v=fixture-avatar.webp`);assert.equal(at20.find(p=>p.id===b)?.avatarUrl,null);
   assert.equal(at20.find(p=>p.id===a)?.isGuest,true);assert.equal(at20.find(p=>p.id===b)?.isGuest,true);
   assert.equal(at20.find(p=>p.id===a)?.totalRounds,8);assert.equal(at20.find(p=>p.id===b)?.totalRounds,4);
+  assert.equal(at20.find(p=>p.id===a)?.banned,false);assert.equal(at20.find(p=>p.id===a)?.bannedUntil,null);
+  // Banned players keep their place; the board marks the ban and its end time (null when permanent).
+  await db.query("UPDATE users SET suspended=true,suspended_until=now()+interval '7 days' WHERE id=$1",[b]);
+  let banned=(await controller.leaderboard({difficulty:'at',healthCapacity:'20',roundSeconds:'30'})).find(p=>p.id===b);
+  assert.equal(banned?.score,180);assert.equal(banned?.banned,true);assert.ok(Date.parse(String(banned?.bannedUntil))>Date.now()+6*86_400_000);
+  await db.query('UPDATE users SET suspended_until=NULL WHERE id=$1',[b]);
+  banned=(await controller.leaderboard({difficulty:'at',healthCapacity:'20',roundSeconds:'30'})).find(p=>p.id===b);
+  assert.equal(banned?.banned,true);assert.equal(banned?.bannedUntil,null);
+  await db.query("UPDATE users SET suspended_until=now()-interval '1 second' WHERE id=$1",[b]);
+  assert.equal((await controller.leaderboard({difficulty:'at',healthCapacity:'20',roundSeconds:'30'})).find(p=>p.id===b)?.banned,false);
+  await db.query('UPDATE users SET suspended=false,suspended_until=NULL WHERE id=$1',[b]);
   for(const [difficulty,capacity,seconds,score]of [['at',50,30,900],['in',20,15,220],['in',20,30,330],['in',50,60,660]] as const){
    const board=await controller.leaderboard({difficulty,healthCapacity:String(capacity),roundSeconds:String(seconds)});assert.equal(board.find(p=>p.id===a)?.score,score);assert(!board.some(p=>p.id===b));
    const reference=board.find(p=>p.isReference);assert.equal(reference?.score,difficulty==='at'?975000:650000);assert.equal(reference?.avatarUrl,'/characters/hate-geopelia.png');

@@ -9,6 +9,9 @@ const GiB=2**30;
 /* ---------- helpers ---------- */
 const formatBytes=n=>n>=1048576?(n/1048576).toFixed(1)+' MiB':(n/1024).toFixed(1)+' KiB';
 const formatClock=iso=>new Date(iso).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+const banClock=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'short'});
+const formatBanUntil=iso=>iso?`至 ${banClock.format(new Date(iso))}（北京时间）`:'永久';
+const banShort=iso=>iso?`至 ${banClock.format(new Date(iso))}`:'永久';
 function remaining(iso){
   const minutes=Math.ceil((Date.parse(iso)-Date.now())/60000);
   if(minutes<=0)return '已截止';
@@ -39,7 +42,7 @@ function setPressed(group,value){for(const b of group.querySelectorAll('button')
 /* ---------- session & api ---------- */
 function session(value){
   signed=value;epoch++;el('console').hidden=!value;el('logout').hidden=!value;el('top-status').hidden=!value;el('login').hidden=value;
-  if(!value){status=null;aliases=[];el('metrics').replaceChildren();el('matches').replaceChildren();el('aliases').replaceChildren();resetManagement();if(el('confirm').open)el('confirm').close();}
+  if(!value){status=null;aliases=[];bans={players:[],ips:[]};if(banView)showBanList(false);el('metrics').replaceChildren();el('matches').replaceChildren();el('aliases').replaceChildren();resetManagement();if(el('confirm').open)el('confirm').close();}
 }
 async function api(path,body){
   const r=await fetch('/admin/api/'+path,{method:body===undefined?'GET':'POST',cache:'no-store',headers:body===undefined?{}:{'Content-Type':'application/json','X-Phiguess-Admin':'1'},body:body===undefined?undefined:JSON.stringify(body)});
@@ -49,9 +52,18 @@ async function api(path,body){
 }
 
 /* ---------- confirm dialog ---------- */
-function ask({kind,title,detail,path,body,danger=false,confirm='确认',field=null}){
-  if(working)return;operation={path,body,field};
+// Preview only: the server computes the real expiry when the ban is applied.
+function pickBanDuration(value){
+  el('ban-duration').value=value;setPressed(el('ban-duration-options'),value);
+  if(value==='permanent'){el('ban-until').textContent='永久封禁，不会自动解除，可随时手动解封。';return;}
+  const until=new Date();
+  if(value==='1mo')until.setMonth(until.getMonth()+1);else until.setDate(until.getDate()+Number.parseInt(value,10));
+  el('ban-until').textContent=`预计 ${banClock.format(until)}（北京时间）自动解除，可提前解封。`;
+}
+function ask({kind,title,detail,path,body,danger=false,confirm='确认',field=null,chooseBanDuration=false}){
+  if(working)return;operation={path,body,field,chooseBanDuration};
   el('edit-field').hidden=!field;el('edit-value').disabled=!field;
+  el('ban-duration-field').hidden=!chooseBanDuration;el('ban-duration').disabled=!chooseBanDuration;el('ban-duration').value='1d';pickBanDuration('1d');
   if(field){
     const input=el('edit-value');el('edit-field').querySelector('span').textContent=field.label;
     input.type=field.type||'text';input.autocomplete=field.type==='password'?'new-password':'off';
@@ -184,6 +196,7 @@ function matchCard(m){
 
 /* ---------- community ---------- */
 function proposalState(p){
+  if(p.moderation==='approve')return {text:'管理员已通过',tone:'green'};
   if(p.moderation==='close')return {text:'管理员已关闭',tone:'amber'};
   if(p.moderation==='revoke')return {text:'管理员已撤销',tone:'amber'};
   if(p.status==='accepted')return {text:'已收录',tone:'green'};
@@ -200,27 +213,99 @@ function voteCell(p){
     h('div',{class:'vote-line'},h('span',{class:'y'},`赞成 ${p.yes}`),h('span',{class:'n'},`反对 ${p.no}`),
       hint?h('span',null,hint):total?h('span',null,`${pct}% · `,h('span',{class:'verdict','data-pass':String(passes(p.yes,p.no))},passes(p.yes,p.no)?'将会收录':'将不通过')):null));
 }
+function submissionBanButton(proposal,scope){
+  const player=scope==='player',target=player?proposal.authorId:proposal.authorIp;
+  if(!target)return null;
+  const blocked=player?proposal.playerBlocked:proposal.ipBlocked;
+  const subject=player?'玩家':'IP',action=blocked?'解封':'封禁';
+  const detail=blocked?`${target} 的投稿封禁将解除。`:`${target} 将暂停投稿，匹配的投票中提案会全部驳回。`;
+  return h('button',{type:'button',class:blocked?'ghost':'danger',title:`${action}${subject}投稿`,onclick:()=>ask({kind:'COMMUNITY / 投稿权限',title:`${action}${subject}投稿？`,detail,
+    path:`proposals/${proposal.id}/submission-ban`,body:{scope,blocked:!blocked},danger:!blocked,chooseBanDuration:!blocked,confirm:`${action}投稿`})},h('span',null,`${action}${player?'玩家':' IP'}`));
+}
+// Admin row actions per state; the front-end moderator hover offers the same set.
+const PROPOSAL_ACTIONS={
+  close:{label:'关闭投票',danger:true,detail:'将立即停止投票，并记为未通过。'},
+  revoke:{label:'撤销收录',danger:true,detail:'将从社区别名中移除，之后创建的对局不再接受这个别名。'},
+  reopen:{label:'重新开启',danger:false,detail:'将清空现有投票并重新开始 7 天投票，投稿人的赞成票会保留。'},
+  delete:{label:'彻底删除',danger:true,detail:'将永久删除这条提案和全部投票，无法恢复。删除不会退回投稿人当天的投稿次数。'},
+};
+function proposalActions(p){
+  const keys=p.status==='open'?['close']:p.status==='accepted'?['revoke','reopen']:['reopen','delete'];
+  return keys.map(key=>{
+    const info=PROPOSAL_ACTIONS[key],label=key==='reopen'&&p.status==='accepted'?'重新投票':info.label;
+    return h('button',{type:'button',class:info.danger?'danger':'ghost',onclick:()=>ask({kind:'COMMUNITY / 社区别名',title:`${label}？`,
+      detail:`《${p.title}》的「${p.alias}」${info.detail}`,path:`proposals/${p.id}`,body:{action:key},danger:info.danger,confirm:label})},h('span',null,label));
+  });
+}
 function drawAliases(){
   const area=el('aliases'),q=el('query').value.trim().toLowerCase();
   for(const b of el('alias-filter').querySelectorAll('button'))b.querySelector('b').textContent=String(aliases.filter(p=>p.status===b.dataset.value).length);
   const open=aliases.filter(p=>p.status==='open').length;el('open-count').hidden=!open;el('open-count').textContent=String(open);
-  const rows=aliases.filter(p=>p.status===aliasFilter&&(!q||[p.alias,p.title,p.author].some(x=>String(x).toLowerCase().includes(q))));
+  const rows=aliases.filter(p=>p.status===aliasFilter&&(!q||[p.alias,p.title,p.author,p.authorId,p.authorIp].some(x=>x&&String(x).toLowerCase().includes(q))));
   if(!rows.length){area.replaceChildren(h('div',{class:'empty'},h('strong',null,q?'没有匹配的提案':'这个分类暂无提案'),q?'换个关键词试试。':''));return;}
   area.replaceChildren(
-    h('div',{class:'tr th',role:'row'},...['别名 / 歌曲','投稿人','投票','状态',''].map(t=>h('span',{role:'columnheader'},t))),
+    h('div',{class:'tr th',role:'row'},...['别名 / 歌曲','投稿人','投票','状态','操作'].map(t=>h('span',{role:'columnheader'},t))),
     ...rows.map(p=>{
-      const state=proposalState(p),isOpen=p.status==='open',label=isOpen?'关闭投票':'撤销收录';
-      const action=p.status==='expired'||p.moderation?null:h('button',{type:'button',class:'danger',onclick:()=>ask({
-        kind:'COMMUNITY / 社区别名',title:`${label}？`,
-        detail:`《${p.title}》的「${p.alias}」${isOpen?'将立即停止投票，并记为未通过。':'将从社区别名中移除，之后创建的对局不再接受这个别名。'}`,
-        path:`proposals/${p.id}`,body:{action:isOpen?'close':'revoke'},danger:true,confirm:label})},h('span',null,label));
+      const state=proposalState(p),action=proposalActions(p);
       return h('div',{class:'tr',role:'row'},
         h('div',{class:'cell wide c-alias',role:'cell',title:`${p.alias} · ${p.title}`},h('strong',null,p.alias),h('small',null,p.title)),
-        h('div',{class:'cell c-author',role:'cell'},h('strong',{style:{fontSize:'14px'}},p.author)),
+        h('div',{class:'cell c-author',role:'cell'},h('strong',{style:{fontSize:'14px'}},p.author),
+          // Same copyable chips as the live-match player cards.
+          p.authorId?copyChip('UUID',p.authorId):h('span',{class:'copy-chip muted-chip'},h('em',null,'UUID'),h('code',null,'未记录')),
+          p.authorIp?copyChip('IP',p.authorIp):h('span',{class:'copy-chip muted-chip'},h('em',null,'IP'),h('code',null,'未记录')),
+          (p.playerBlocked||p.ipBlocked)&&h('div',{class:'ban-tags'},
+            p.playerBlocked&&h('span',{class:'tag','data-tone':'pink',title:'玩家投稿封禁 · '+formatBanUntil(p.playerBlockedUntil)},'玩家封禁 · '+banShort(p.playerBlockedUntil)),
+            p.ipBlocked&&h('span',{class:'tag','data-tone':'pink',title:'IP 投稿封禁 · '+formatBanUntil(p.ipBlockedUntil)},'IP 封禁 · '+banShort(p.ipBlockedUntil)))),
         h('div',{class:'cell wide c-votes',role:'cell'},voteCell(p)),
         h('div',{class:'cell c-state',role:'cell'},h('span',{class:'tag','data-tone':state.tone},state.text)),
-        h('div',{class:'cell actions',role:'cell'},action));
+        h('div',{class:'cell actions proposal-actions',role:'cell'},action,submissionBanButton(p,'player'),submissionBanButton(p,'ip')));
     }));
+}
+
+/* ---------- submission ban list ---------- */
+let bans={players:[],ips:[]},banView=false;
+const matchesQuery=(q,...values)=>!q||values.some(value=>value&&String(value).toLowerCase().includes(q));
+const banTag=expiresAt=>h('span',{class:'tag','data-tone':'pink',title:'封禁'+formatBanUntil(expiresAt)},expiresAt?banShort(expiresAt)+' 解封':'永久封禁');
+function liftButton(scope,target,label){
+  const subject=scope==='player'?'玩家':'IP';
+  return h('button',{type:'button',class:'ghost',onclick:()=>ask({kind:'COMMUNITY / 投稿权限',title:`解除${subject}投稿封禁？`,
+    detail:`${label} 将恢复投稿资格，已驳回的提案不会恢复。`,path:'submission-bans/lift',body:{scope,target},confirm:'解除封禁'})},h('span',null,'解封'));
+}
+function banSection(title,count,items,empty){
+  return h('section',{class:'ban-section'},
+    h('header',null,h('h3',null,title),h('b',{class:'count'},String(count))),
+    items.length?h('div',{class:'ban-cards'},...items):h('div',{class:'empty'},empty));
+}
+function drawBans(){
+  const total=bans.players.length+bans.ips.length;
+  el('ban-count').textContent=String(total);el('ban-count').dataset.zero=String(!total);
+  if(!banView)return;
+  const q=el('query').value.trim().toLowerCase();
+  const players=bans.players.filter(p=>matchesQuery(q,p.name,p.id));
+  const ips=bans.ips.filter(entry=>matchesQuery(q,entry.ip,...entry.players.flatMap(p=>[p.name,p.id])));
+  el('ban-list').replaceChildren(
+    banSection('封禁账号',players.length,players.map(p=>h('article',{class:'ban-card'},
+      h('div',{class:'ban-card-head'},h('strong',null,p.name),banTag(p.expiresAt),liftButton('player',p.id,p.name)),
+      copyChip('UUID',p.id),
+      h('small',{class:'muted'},`累计投稿 ${p.proposals} 条`))),q?'没有匹配的封禁账号。':'当前没有被封禁投稿的账号。'),
+    banSection('封禁 IP',ips.length,ips.map(entry=>h('article',{class:'ban-card'},
+      h('div',{class:'ban-card-head'},copyChip('IP',entry.ip),banTag(entry.expiresAt),liftButton('ip',entry.ip,entry.ip)),
+      h('p',{class:'ban-involved-title'},`涉及玩家 ${entry.players.length} 名`),
+      entry.players.length?h('ul',{class:'ban-involved'},...entry.players.map(p=>h('li',null,
+        h('strong',{title:p.name},p.name),copyChip('UUID',p.id),
+        h('small',{class:'muted'},`投稿 ${p.proposals} 条 · 最近 ${formatClock(p.lastAt)}`)))):
+        h('small',{class:'muted'},'这个 IP 还没有提交记录。'))),q?'没有匹配的封禁 IP。':'当前没有被封禁投稿的 IP。'));
+}
+async function loadBans(){
+  const current=epoch,data=await api('submission-bans');
+  if(signed&&epoch===current){bans=data;drawBans();}
+}
+function showBanList(value){
+  banView=value;
+  el('ban-list-toggle').setAttribute('aria-pressed',String(value));el('ban-toggle-label').textContent=value?'返回提案列表':'投稿封禁名单';
+  el('alias-filter').hidden=value;el('aliases').hidden=value;el('ban-list').hidden=!value;
+  el('query').placeholder=value?'搜索玩家、UUID 或 IP':'搜索提案、UUID 或 IP';
+  drawBans();if(value)void loadBans().catch(error=>toast(error.message,'error'));
 }
 
 /* ---------- refresh loop ---------- */
@@ -237,6 +322,8 @@ async function refresh(){
     // Proposals load on every tick so the tab badge can show pending votes.
     const current=epoch,rows=await api('proposals');
     if(signed&&epoch===current){aliases=rows;drawAliases();}
+    // The ban list only matters on the proposals tab; keep its badge current there.
+    if(signed&&!el('community').hidden)await loadBans();
   }catch(error){
     if(signed){el('updated').dataset.stale='true';el('updated').textContent=`刷新失败 · ${error.message}`;}
     else session(false);
@@ -261,7 +348,9 @@ for(const b of document.querySelectorAll('.mode-switch button'))b.onclick=()=>{
 };
 el('match-filter').onclick=e=>{const b=e.target.closest('button');if(!b)return;matchFilter=b.dataset.value;setPressed(el('match-filter'),matchFilter);drawMatches();};
 el('alias-filter').onclick=e=>{const b=e.target.closest('button');if(!b)return;aliasFilter=b.dataset.value;setPressed(el('alias-filter'),aliasFilter);drawAliases();};
-el('query').oninput=drawAliases;
+el('query').oninput=()=>{drawAliases();drawBans();};
+el('ban-list-toggle').onclick=()=>showBanList(!banView);
+el('ban-duration-options').onclick=e=>{const b=e.target.closest('button');if(b)pickBanDuration(b.dataset.value);};
 el('refresh-alias').onclick=()=>void refresh();
 el('cancel').onclick=()=>el('confirm').close();
 el('confirm').addEventListener('close',()=>{el('edit-value').value='';operation=null;});
@@ -269,10 +358,14 @@ el('confirm').oncancel=e=>{if(working)e.preventDefault();};
 el('action-form').onsubmit=async e=>{
   e.preventDefault();if(working||!operation)return;working=true;el('apply').disabled=true;el('cancel').disabled=true;
   try{
-    const {path,field}=operation,body={...operation.body};
+    const {path,field,chooseBanDuration}=operation,body={...operation.body};
     if(field){const value=el('edit-value').value;body[field.key]=field.type==='password'?value:field.type==='number'?Number(value):value.trim();}
+    if(chooseBanDuration)body.duration=el('ban-duration').value;
     if(body.mode==='maintenance'){body.reason=el('reason').value;body.estimatedRecoveryAt=el('recovery').value?new Date(el('recovery').value).toISOString():null;}
-    const result=await api(path,body);el('confirm').close();toast(path==='manage/aliases/sync'?`同步完成，更新了 ${result.changed} 首歌曲`:'操作已完成');await Promise.all([refresh(),reloadManagement()]);
+    const result=await api(path,body);el('confirm').close();
+    const message=path==='manage/aliases/sync'?`同步完成，更新了 ${result.changed} 首歌曲`:
+      path==='submission-bans/lift'?'已解除投稿封禁':path.endsWith('/submission-ban')?(body.blocked?`已封禁投稿，驳回 ${result.closed} 条提案`:'已解除投稿封禁'):'操作已完成';
+    toast(message);await Promise.all([refresh(),reloadManagement()]);
   }catch(error){el('action-error').textContent=error.message;}
   finally{working=false;el('apply').disabled=false;el('cancel').disabled=false;}
 };
