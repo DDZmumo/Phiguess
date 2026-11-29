@@ -775,7 +775,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
     const settled=['finished','interrupted'].includes(rows[0].status);
     return { ...rows[0],players,published:Boolean(rows[0].published),endless:rows[0].round_count===INFINITY_ROUNDS,rounds:rounds.map(r=>({...r,imageUrl:settled?`/api/matches/${id}/rounds/${r.round}/result-image`:null})) };
   }
-  async resultImage(id:string,round:number,userId:string,questionOnly=false,useCdn=false){
+  async resultImage(id:string,round:number,userId:string,questionOnly=false,useCdn=false):Promise<ServedArtwork>{
     const row=(await this.db.query(`SELECT a.*,
       CASE WHEN a.original_preview_key IS NOT NULL AND EXISTS(SELECT 1 FROM guesses g WHERE g.match_id=r.match_id AND g.round=r.round AND g.user_id=$3 AND g.correct)
         THEN a.original_preview_key ELSE a.storage_key END AS key,
@@ -787,7 +787,8 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
     if(!row)throw new NotFoundException('Result artwork is not available');
     if(row.original&&!questionOnly){
       const key=row.key as string;
-      return {key,mime:row.served_mime as string,cdnUrl:useCdn?await originalCdnUrl(key):undefined} satisfies ServedArtwork;
+      const cdnUrl=useCdn?await originalCdnUrl(key):undefined;
+      return {key,mime:row.served_mime as string,...(cdnUrl?{cdnUrl}:{})};
     }
     const image=await this.generated.render(id,round,row as Artwork);
     return {...image,cdnUrl:useCdn&&row.difficulty==='ez'?await publishEz(image.key):undefined};
