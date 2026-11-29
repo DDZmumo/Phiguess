@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
-import {mkdir,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {Test} from '@nestjs/testing';
 import type {INestApplication} from '@nestjs/common';
@@ -81,6 +81,33 @@ test('encrypted next artwork is reusable only after opening the round',{timeout:
     const failed=new ArtworkPreloader(async()=>new Response('',{status:503}));failed.preload(m.id,1,user.token);
     assert.equal(await failed.take(1,next.imageKey,new AbortController().signal),undefined);
     loader.cancel();failed.cancel();
+    const cdn=process.env.PHIGUESS_EZ_CDN;
+    try{
+      process.env.PHIGUESS_EZ_CDN='1';
+      for(const {id} of (await db.query('SELECT id FROM songs')).rows){
+        const key=randomUUID()+'.webp',original=randomUUID()+'.webp';
+        await writeFile(resolve(process.env.ASSET_DIR!,key),'EZ pixels');
+        await writeFile(resolve(process.env.ASSET_DIR!,original),'Original pixels');
+        await db.query("INSERT INTO artworks(id,song_id,version,difficulty,storage_key,mime,bytes,original_preview_key) VALUES($1,$2,'v','ez',$3,'image/webp',9,$4)",[randomUUID(),id,key,original]);
+      }
+      const ez=await games.createSolo(outsider.user,GameOptions.parse({difficulty:'ez',rounds:2,roundSeconds:30,healthCapacity:0}));
+      clock=ez.startsAt+1;
+      const options={headers:{Authorization:'Bearer '+outsider.token},redirect:'manual' as const};
+      const round=base+'/api/matches/'+ez.id+'/rounds/';
+      assert.equal((await fetch(round+'0/image',{headers,redirect:'manual'})).status,403);
+      const current=await fetch(round+'0/image',options),pre=await fetch(round+'1/preload',options);
+      assert.equal(current.status,302);assert.equal(pre.status,302);
+      assert.match(current.headers.get('location')!,/^https:\/\/cdn\.phiguess\.cn\/assets\/ez\//);
+      assert.match(pre.headers.get('location')!,/^https:\/\/cdn\.phiguess\.cn\/assets\/ez-preload\//);
+      assert.equal((await fetch(round+'1/image',options)).status,403);
+      const cipher=await readFile(resolve(process.env.GENERATED_ASSET_DIR!,'ez-preload',pre.headers.get('location')!.split('/').pop()!));
+      await games.skipRound(ez.id,outsider.user.id,0);clock+=3000;await games.tick();
+      const opened=await games.snapshot(ez.id,outsider.user.id);
+      assert.equal(await (await decryptPreloadedArtwork(new Uint8Array(cipher),opened.imageKey!,'image/webp')).text(),'EZ pixels');
+      await games.interruptMatch(ez.id);
+      assert.equal((await fetch(round+'0/result-image?view=question',options)).status,302);
+      assert.equal(await (await fetch(round+'0/result-original',options)).text(),'Original pixels');
+    }finally{if(cdn===undefined)delete process.env.PHIGUESS_EZ_CDN;else process.env.PHIGUESS_EZ_CDN=cdn;}
   }finally{
     Date.now=realNow;if(app)await app.close();await db.close();process.env.DATABASE_URL=url;
     if(assetDir===undefined)delete process.env.ASSET_DIR;else process.env.ASSET_DIR=assetDir;

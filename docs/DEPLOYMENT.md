@@ -16,7 +16,9 @@
 
 ## 静态资源 CDN
 
-`cdn.phiguess.cn` 通过阿里云 CDN 中国内地节点加速。回源使用杭州 ECS 的 443 端口，Host 与 SNI 均为 `cdn.phiguess.cn`。独立 Nginx 配置允许公开文件、开屏曲绘、教程图片和玩家头像。头像更换时，URL 中的 `v` 参数随图片版本更新，CDN 缓存键保留该参数。正式对局题图、结算原图及其授权接口由杭州源站提供。
+`cdn.phiguess.cn` 通过阿里云 CDN 中国内地节点加速。回源使用杭州 ECS 的 443 端口，Host 与 SNI 均为 `cdn.phiguess.cn`。独立 Nginx 配置允许公开文件、开屏曲绘、教程图片和玩家头像。头像更换时，URL 中的 `v` 参数随图片版本更新，CDN 缓存键保留该参数。
+
+正式站启用 `PHIGUESS_EZ_CDN=1` 时，当前 EZ 题图、结算中的 EZ 题图缩略图和加密的下一题 EZ 预载通过 CDN 分发。游戏 API 先校验参与者、题号和阶段，再返回不可缓存的跳转。预载密钥仍随切题状态下发。CDN 源站安装 `phiguess-ez-cdn.locations`，只能读取单独发布的 EZ 文件和加密预载文件，HD／IN／AT 动态题图及揭晓原图仍按原鉴权流程发送。将 `phiguess-ez-preload.tmpfiles` 安装为 `/etc/tmpfiles.d/phiguess-ez-preload.conf`，由系统定时清理过期密文。
 
 使用同一版本的正式站和测试站共用 CDN 根路径下的静态文件、开屏曲绘和固定教程图。正式后端停服时，CDN 可从 `/opt/phiguess-cdn-public/current` 提供已核对两边一致的公开曲绘与教程图。曲库或教程生成算法变化时应同步更新这份公开素材快照。
 

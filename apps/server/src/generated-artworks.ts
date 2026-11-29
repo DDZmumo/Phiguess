@@ -8,7 +8,7 @@ import {ArtworkWorker,ARTWORK_GENERATOR_VERSION,type GeneratedDifficulty} from '
 import type {Artwork} from './catalog';
 
 interface Recipe{id:string;match_id:string;round:number;source_artwork_id:string;difficulty:GeneratedDifficulty;seed:string|number;algorithm:string;images:Record<string,string>;source_key:string}
-export interface ServedArtwork{key:string;mime:string;body?:Buffer}
+export interface ServedArtwork{key:string;mime:string;body?:Buffer;cdnUrl?:string}
 const levels={hd:['hd'],in:['hd','in'],at:['in','at']} as const;
 const generatedKey=/^[a-f0-9-]{36}\.svg$/;
 const sourceKey=/^[a-f0-9-]{36}\.(webp|png|jpe?g)$/;

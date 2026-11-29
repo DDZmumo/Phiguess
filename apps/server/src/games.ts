@@ -17,6 +17,7 @@ import {withReferencePlayer,type LeaderboardEntry} from './leaderboard-reference
 import {GeneratedArtworks,type ServedArtwork} from './generated-artworks';
 import {nonMainHint} from './version-hints';
 import type { RestartRoom } from './rooms';
+import {ezCdnEnabled,publishEncryptedEz,publishEz} from './ez-cdn';
 const compressArtwork=promisify(gzip);
 
 interface Match {
@@ -35,7 +36,7 @@ interface Match {
   health:Map<string,number>; wrongAttempts:Map<string,number>;
   round: number; startsAt: number; deadline: number; nextAt: number;
   status: MatchView['status']; touchedAt: number; returnBlocked?:boolean; returnBlockedAt?:number;
-  preloadedImage?: {round:number;key:Buffer;mime:string;body:Promise<Buffer>};
+  preloadedImage?: {round:number;key:Buffer;mime:string;body:Promise<Buffer>;cdnEligible:boolean;cdn?:Promise<string>};
   currentImageKey?: Buffer;
   preparing?:boolean;
   awaitingReady?:boolean;
@@ -462,11 +463,17 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
         });
         // Disk I/O and encryption must not hold the shared game mutation queue.
         void body.catch(()=>{});
-        m.preloadedImage={round,key,mime:art.mime,body};
+        m.preloadedImage={round,key,mime:art.mime,body,cdnEligible:art.difficulty==='ez'&&art.mime==='image/webp'};
       }
       return m.preloadedImage;
     });
-    try{return {body:await preload.body,mime:preload.mime};}
+    try{
+      const body=await preload.body;
+      if(ezCdnEnabled()&&preload.cdnEligible){
+        preload.cdn??=publishEncryptedEz(body);
+      }
+      return {body,mime:preload.mime,cdnUrl:await preload.cdn};
+    }
     catch{await this.queue.run(async()=>{const shared=this.matches.get(id),m=shared?.lanes?.get(userId)??shared;if(m?.preloadedImage===preload)m.preloadedImage=undefined;});throw new ServiceUnavailableException('Artwork file unavailable');}
   }
   guess(id: string, userId: string, input: GuessInput) {
@@ -738,7 +745,8 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
       JOIN artworks a ON a.id=r.artwork_id WHERE m.id=$1 AND r.round=$2 AND m.status IN ('finished','interrupted')`,[id,round,userId])).rows[0];
     if(!row)throw new NotFoundException('Result artwork is not available');
     if(row.original&&!questionOnly)return {key:row.key as string,mime:row.served_mime as string} as ServedArtwork;
-    return this.generated.render(id,round,row as Artwork);
+    const image=await this.generated.render(id,round,row as Artwork);
+    return {...image,cdnUrl:row.difficulty==='ez'?await publishEz(image.key):undefined};
   }
   async setResultPublication(id:string,userId:string,published:boolean){
     return this.db.transaction(async sql=>{
