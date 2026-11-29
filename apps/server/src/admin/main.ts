@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import express,{type ErrorRequestHandler} from 'express';
 import helmet from 'helmet';
 import {rateLimit} from 'express-rate-limit';
-import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
+import {createHash,randomBytes,scryptSync,timingSafeEqual} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {z} from 'zod';
@@ -20,6 +20,7 @@ export async function startAdmin(){
   const password=process.env.PHIGUESS_ADMIN_PASSWORD_FILE?(await readFile(process.env.PHIGUESS_ADMIN_PASSWORD_FILE,'utf8')).trim():process.env.PHIGUESS_ADMIN_PASSWORD;
   if(!password||password.length<16)throw Error('Configure a private admin password of at least 16 characters');
   const digest=(s:string)=>createHash('sha256').update(s).digest();
+  const accounts=process.env.PHIGUESS_ADMIN_ACCOUNTS_FILE?z.array(z.object({name:z.string(),salt:z.string().regex(/^[a-f0-9]{32}$/),hash:z.string().regex(/^[a-f0-9]{64}$/)})).parse(JSON.parse(await readFile(process.env.PHIGUESS_ADMIN_ACCOUNTS_FILE,'utf8'))):[];
   const secret=digest(password),port=z.coerce.number().int().min(1).max(65535).parse(process.env.PHIGUESS_ADMIN_PORT??3020);
   const app=express(),db=new Db(),control=new Control(db,config.GENERATED_ASSET_DIR);
   const sessions=new Map<string,number>(),sessionLife=8*3600_000;
@@ -38,7 +39,10 @@ export async function startAdmin(){
   app.use(express.json({limit:'4kb',inflate:false}));
   app.post('/admin/api/login',rateLimit({windowMs:15*60000,limit:20,skipSuccessfulRequests:true,standardHeaders:'draft-8',legacyHeaders:false,message:{message:'尝试过多，请稍后重试'}}),(req,res)=>{
     const input=z.object({name:z.string().max(80),password:z.string().max(512)}).parse(req.body);
-    if(!timingSafeEqual(digest(input.password),secret)||input.name!==(process.env.PHIGUESS_ADMIN_USER||'admin'))throw new AdminError(401,'管理员账号或密码错误');
+    const account=accounts.find(a=>a.name===input.name);
+    const valid=input.name===(process.env.PHIGUESS_ADMIN_USER||'admin')?timingSafeEqual(digest(input.password),secret):
+      account&&timingSafeEqual(scryptSync(input.password,account.salt,32),Buffer.from(account.hash,'hex'));
+    if(!valid)throw new AdminError(401,'管理员账号或密码错误');
     const token=randomBytes(32).toString('hex');sessions.delete(session(req.headers.cookie));
     for(const [key,expires] of sessions)if(expires<=Date.now())sessions.delete(key);
     sessions.set(token,Date.now()+sessionLife);res.cookie('phiguess_admin',token,{...cookie,maxAge:sessionLife}).json({ok:true});
