@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type RefObject,type FormEvent} from 'react';
 import {api} from '../api';
+import {publicAsset} from '../public-assets';
 import {useStore} from '../store';
 import {proposalError} from './AliasProposals';
 import type {LibrarySong as Song} from '../../../../packages/contracts/src';
@@ -18,7 +19,7 @@ export function SongDocument({song,copied,onCopy,onSubmitted,titleRef}:{song:Son
   <div className="rich-record-path">// COLLECTION / {song.chapter} / {song.title}</div>
   <div className="rich-record-top"><div><p className="rich-record-index">SONG RECORD</p><h2 ref={titleRef}>{song.title}</h2><div className="rich-composer"><small>COMPOSER</small>{song.composer}</div></div>
    <button className="alias-submit-square" type="button" aria-label="投稿别名" aria-expanded={open} aria-controls={composeId} onClick={()=>setOpen(!open)}><b aria-hidden="true">{open?'−':'＋'}</b>投稿别名</button>
-   <div className="rich-artwork">{song.image?<img src={song.image} alt={`${song.title} 曲绘`}/>:<div className="library-no-image">曲绘暂未导入</div>}<small><span>ARTWORK_ARCHIVE</span><span>◆</span></small></div></div>
+   <div className="rich-artwork">{song.image?<img src={publicAsset(song.image)} alt={`${song.title} 曲绘`}/>:<div className="library-no-image">曲绘暂未导入</div>}<small><span>ARTWORK_ARCHIVE</span><span>◆</span></small></div></div>
   {/* Stays mounted so both expanding and collapsing can animate. */}
   <div id={composeId} className="alias-compose-wrap" data-open={open} inert={!open}><div>
   <form className="alias-compose" aria-label="投稿别名" onSubmit={submit}>
