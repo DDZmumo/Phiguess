@@ -97,17 +97,20 @@ test('encrypted next artwork is reusable only after opening the round',{timeout:
       const round=base+'/api/matches/'+ez.id+'/rounds/';
       assert.equal((await fetch(round+'0/image',{headers,redirect:'manual'})).status,403);
       const current=await fetch(round+'0/image',options),pre=await fetch(round+'1/preload',options);
-      assert.equal(current.status,302);assert.equal(pre.status,302);
-      assert.match(current.headers.get('location')!,/^https:\/\/cdn\.phiguess\.cn\/assets\/ez\//);
-      assert.match(pre.headers.get('location')!,/^https:\/\/cdn\.phiguess\.cn\/assets\/ez-preload\//);
+      assert.equal(current.status,200);assert.equal(await current.text(),'EZ pixels');
+      assert.equal(pre.status,200);assert.equal(pre.headers.get('X-Artwork-Mime'),'image/webp');
       const resolved={...options,headers:{...options.headers,Accept:'application/json'}};
-      for(const [path,redirect] of [['0/image',current],['1/preload',pre]] as const){
+      const urls=[];
+      for(const [path,asset] of [['0/image','ez'],['1/preload','ez-preload']] as const){
         const response=await fetch(round+path,resolved);
         assert.equal(response.status,200);
         assert.equal(response.headers.get('cache-control'),'private, no-store');
-        assert.deepEqual(await response.json(),{url:redirect.headers.get('location')});
+        const delivery=await response.json() as {url:string};
+        assert.equal(new URL(delivery.url).origin,'https://cdn.phiguess.cn');
+        assert(new URL(delivery.url).pathname.startsWith('/assets/'+asset+'/'));
+        urls.push(delivery.url);
       }
-      const cdnUrl=current.headers.get('location')!;
+      const [cdnUrl,preloadUrl]=urls;
       const transport:typeof fetch=async(input,init)=>{
         if(String(input)!==cdnUrl)return fetch(input,{...init,redirect:'error'});
         assert.equal(new Headers(init?.headers).get('Authorization'),null);
@@ -117,13 +120,14 @@ test('encrypted next artwork is reusable only after opening the round',{timeout:
       assert.equal(await (await fetchArtwork(transport,round+'0/image',{headers:options.headers})).text(),'CDN artwork');
       assert.equal((await fetch(round+'1/image',resolved)).status,403);
       assert.equal((await fetch(round+'1/image',options)).status,403);
-      const cipher=await readFile(resolve(process.env.GENERATED_ASSET_DIR!,'ez-preload',pre.headers.get('location')!.split('/').pop()!));
+      const cipher=await readFile(resolve(process.env.GENERATED_ASSET_DIR!,'ez-preload',preloadUrl!.split('/').pop()!));
+      assert.deepEqual(Buffer.from(await pre.arrayBuffer()),cipher);
       await games.skipRound(ez.id,outsider.user.id,0);clock+=3000;await games.tick();
       const opened=await games.snapshot(ez.id,outsider.user.id);
       assert.equal(await (await decryptPreloadedArtwork(new Uint8Array(cipher),opened.imageKey!,'image/webp')).text(),'EZ pixels');
       await games.interruptMatch(ez.id);
-      assert.equal((await fetch(round+'0/result-image?view=question',options)).status,302);
-      assert.equal((await fetch(round+'0/result-image?view=question',resolved)).status,200);
+      assert.equal(await (await fetch(round+'0/result-image?view=question',options)).text(),'EZ pixels');
+      assert.deepEqual(await (await fetch(round+'0/result-image?view=question',resolved)).json(),{url:cdnUrl});
       assert.equal(await (await fetch(round+'0/result-original',options)).text(),'Original pixels');
     }finally{if(cdn===undefined)delete process.env.PHIGUESS_EZ_CDN;else process.env.PHIGUESS_EZ_CDN=cdn;}
   }finally{

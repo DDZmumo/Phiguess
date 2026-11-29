@@ -224,11 +224,27 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
     return this.view(match);
   }
   private async startPrepared(m:Match){
-    await this.generated.createSession(m.id);
-    if(m.preparing){
-      try{m.preparedRounds=new Set();for(let round=0;round<Math.min(10,m.artworks.length);round++){if(m.status!=='playing')throw new Error('Cancelled');await this.generated.prepare(m.id,round,m.artworks[round]!,0);m.preparedRounds.add(round);}}
-      catch{await this.queue.run(async()=>{m.preparing=false;m.status='finished';await this.db.query("UPDATE matches SET status='interrupted',finished_at=now() WHERE id=$1",[m.id]);});this.logger.warn('Initial artwork generation failed');throw new ServiceUnavailableException('Artwork preparation failed; please retry');}
-      await this.queue.run(async()=>{m.preparing=false;if(m.status!=='playing')throw new ConflictException('Match preparation was cancelled');m.startsAt=Date.now()+ROUND_START_DELAY_MS;m.deadline=m.startsAt+m.options.roundSeconds*1000;await this.db.query('UPDATE match_rounds SET starts_at=$2,deadline=$3 WHERE match_id=$1 AND round=0',[m.id,new Date(m.startsAt),new Date(m.deadline)]);});
+    try{
+      await this.generated.createSession(m.id);
+      if(m.preparing){
+        m.preparedRounds=new Set();
+        for(let round=0;round<Math.min(10,m.artworks.length);round++){
+          if(m.status!=='playing')throw new ConflictException('Match preparation was cancelled');
+          await this.generated.prepare(m.id,round,m.artworks[round]!,0);
+          m.preparedRounds.add(round);
+        }
+        await this.queue.run(async()=>{
+          if(m.status!=='playing')throw new ConflictException('Match preparation was cancelled');
+          const startsAt=Date.now()+ROUND_START_DELAY_MS,deadline=startsAt+m.options.roundSeconds*1000;
+          await this.db.query('UPDATE match_rounds SET starts_at=$2,deadline=$3 WHERE match_id=$1 AND round=0',[m.id,new Date(startsAt),new Date(deadline)]);
+          Object.assign(m,{startsAt,deadline,preparing:false});
+        });
+      }
+    }catch(error){
+      if(error instanceof ConflictException)throw error;
+      await this.queue.run(async()=>{await this.finishRoom(m,Date.now(),'interrupted');});
+      this.logger.warn('Initial artwork preparation failed');
+      throw new ServiceUnavailableException('Artwork preparation failed; please retry');
     }
     this.warmNext(m);return this.view(m);
   }
@@ -401,7 +417,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
       await sql.query('UPDATE match_player_rounds SET closed_at=COALESCE(closed_at,LEAST(deadline,$2)) WHERE match_id=$1',[shared.id,new Date(now)]);
     });
     for(const total of totals){shared.survivalMs?.set(total.id,total.survivalMs);shared.aliveSince?.set(total.id,null);}
-    shared.status='finished';shared.touchedAt=now;shared.awaitingReady=false;
+    shared.status='finished';shared.touchedAt=now;shared.awaitingReady=false;shared.preparing=false;
     for(const lane of shared.lanes?.values()??[]){lane.status='finished';lane.touchedAt=now;lane.awaitingReady=false;}
     this.broadcast(shared);
   }
@@ -468,7 +484,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
     const image=await this.generated.render(id,round,this.generated.isGenerated(selected.base)?selected.base:selected.art,selected.art.difficulty);
     return {...selected.art,storage_key:image.key,mime:image.mime,body:image.body};
   }
-  async preloadImage(id:string,round:number,userId:string) {
+  async preloadImage(id:string,round:number,userId:string,useCdn=false) {
     const preload=await this.queue.run(async()=>{
       const m=this.require(id,userId);await this.advance(m,Date.now());this.require(id,userId);
       if(m.preparing||m.awaitingReady||!['playing','reveal'].includes(m.status)||Date.now()<m.startsAt||round!==m.round+1||round>=m.artworks.length)
@@ -492,10 +508,10 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
     });
     try{
       const body=await preload.body;
-      if(ezCdnEnabled()&&preload.cdnEligible){
+      if(useCdn&&ezCdnEnabled()&&preload.cdnEligible){
         preload.cdn??=publishEncryptedEz(body);
       }
-      return {body,mime:preload.mime,cdnUrl:await preload.cdn};
+      return {body,mime:preload.mime,cdnUrl:useCdn?await preload.cdn:undefined};
     }
     catch{await this.queue.run(async()=>{const shared=this.matches.get(id),m=shared?.lanes?.get(userId)??shared;if(m?.preloadedImage===preload)m.preloadedImage=undefined;});throw new ServiceUnavailableException('Artwork file unavailable');}
   }
@@ -758,7 +774,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
     const settled=['finished','interrupted'].includes(rows[0].status);
     return { ...rows[0],players,published:Boolean(rows[0].published),endless:rows[0].round_count===INFINITY_ROUNDS,rounds:rounds.map(r=>({...r,imageUrl:settled?`/api/matches/${id}/rounds/${r.round}/result-image`:null})) };
   }
-  async resultImage(id:string,round:number,userId:string,questionOnly=false){
+  async resultImage(id:string,round:number,userId:string,questionOnly=false,useCdn=false){
     const row=(await this.db.query(`SELECT a.*,
       CASE WHEN a.original_preview_key IS NOT NULL AND EXISTS(SELECT 1 FROM guesses g WHERE g.match_id=r.match_id AND g.round=r.round AND g.user_id=$3 AND g.correct)
         THEN a.original_preview_key ELSE a.storage_key END AS key,
@@ -770,7 +786,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
     if(!row)throw new NotFoundException('Result artwork is not available');
     if(row.original&&!questionOnly)return {key:row.key as string,mime:row.served_mime as string} as ServedArtwork;
     const image=await this.generated.render(id,round,row as Artwork);
-    return {...image,cdnUrl:row.difficulty==='ez'?await publishEz(image.key):undefined};
+    return {...image,cdnUrl:useCdn&&row.difficulty==='ez'?await publishEz(image.key):undefined};
   }
   async setResultPublication(id:string,userId:string,published:boolean){
     return this.db.transaction(async sql=>{

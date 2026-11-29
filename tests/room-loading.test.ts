@@ -10,6 +10,7 @@ import {AppModule,configureApp} from '../apps/server/src/app';
 import {Db} from '../apps/server/src/db';
 import {AuthService} from '../apps/server/src/auth';
 import {GamesService} from '../apps/server/src/games';
+import {GeneratedArtworks} from '../apps/server/src/generated-artworks';
 import {RoomsService} from '../apps/server/src/rooms';
 import {migrate} from '../tools/migrate';
 import {GameOptions,ROOM_LOADING_TIMEOUT_MS,ROOM_LOADING_FORCE_START_MS,RoomOptions,type RoomRemovalNotice} from '../packages/contracts/src';
@@ -26,6 +27,17 @@ test('room loading cutoff, removal and room admission',{timeout:90000},async t=>
   async function begin(endless=false,count=3){const users=await Promise.all(Array.from({length:count},(_,index)=>auth.createGuest(`Loading ${index}`)));const room=await rooms.create(users[0]!.user,RoomOptions.parse({difficulty:endless?'in':'hd',rounds:endless?0:1,roundSeconds:30,healthCapacity:20,maxPlayers:8,...(endless?{matchSeconds:120}:{})}));for(const user of users.slice(1))await rooms.join(room.code,user.user);for(const user of users)await rooms.ready(room.code,user.user.id,true);const match=await rooms.start(room.code,users[0]!.user.id,true);assert.equal(match.loadingDeadlineAt,clock+ROOM_LOADING_TIMEOUT_MS);return {users,code:room.code,match};}
   async function socket(token:string){const connection=io(base,{auth:{token},transports:['websocket'],reconnection:false});sockets.push(connection);await new Promise<void>((resolve,reject)=>{connection.once('connect',()=>resolve());connection.once('connect_error',reject);});return connection;}
   const gone=(error:any)=>error.getStatus?.()===410&&error.getResponse().code==='ROOM_LOADING_REMOVED';
+  await t.test('a failed artwork directory releases the inserted match',async()=>{
+   const user=await auth.createGuest('Preparation failure'),generated=app!.get(GeneratedArtworks);
+   const createSession=generated.createSession;
+   generated.createSession=async()=>{throw new Error('mkdir failed');};
+   try{
+    await assert.rejects(games.createSolo(user.user,GameOptions.parse({difficulty:'hd',rounds:1}),true),/Artwork preparation failed/);
+    assert.equal(await games.active(user.user.id),null);
+    const {rows}=await db.query('SELECT m.status FROM matches m JOIN match_players p ON p.match_id=m.id WHERE p.user_id=$1',[user.user.id]);
+    assert.equal(rows[0]?.status,'interrupted');
+   }finally{generated.createSession=createSession;}
+  });
   await t.test('solo loading expires at 90 seconds and releases both capacity and the player',async()=>{
    const previous=process.env.ACTIVE_MATCH_LIMIT;process.env.ACTIVE_MATCH_LIMIT='2';
    const options=GameOptions.parse({difficulty:'hd',rounds:1});

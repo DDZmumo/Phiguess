@@ -18,7 +18,7 @@
 
 `cdn.phiguess.cn` 通过阿里云 CDN 中国内地节点加速。回源使用杭州 ECS 的 443 端口，Host 与 SNI 均为 `cdn.phiguess.cn`。独立 Nginx 配置允许公开文件、开屏曲绘、教程图片和玩家头像。头像更换时，URL 中的 `v` 参数随图片版本更新，CDN 缓存键保留该参数。
 
-正式站启用 `PHIGUESS_EZ_CDN=1` 时，当前 EZ 题图、结算中的 EZ 题图缩略图和加密的下一题 EZ 预载通过 CDN 分发。游戏 API 先校验参与者、题号和阶段，再应浏览器的 `Accept: application/json` 请求返回不可缓存的下载地址。浏览器发起独立的匿名 CDN 请求。预载密钥随切题状态下发。CDN 源站加载 `phiguess-ez-cdn.methods` 和 `phiguess-ez-cdn.locations`，为 EZ 路径提供匿名预检。将 `phiguess-ez-preload.tmpfiles` 安装为 `/etc/tmpfiles.d/phiguess-ez-preload.conf`，由系统定时清理过期密文。
+正式站启用 `PHIGUESS_EZ_CDN=1` 时，当前 EZ 题图、结算中的 EZ 题图缩略图和加密的下一题 EZ 预载通过 CDN 分发。游戏 API 先校验参与者、题号和阶段，再应浏览器的 `Accept: application/json` 请求返回不可缓存的下载地址。浏览器发起独立的匿名 CDN 请求。旧版客户端直接从同源 API 接收图片。预载密钥随切题状态下发。CDN 源站加载 `phiguess-ez-cdn.methods` 和 `phiguess-ez-cdn.locations`，为 EZ 路径提供匿名预检。将 `phiguess-ez-preload.tmpfiles` 安装为 `/etc/tmpfiles.d/phiguess-ez-preload.conf`，由系统定时清理过期密文。
 
 `ACTIVE_MATCH_LIMIT` 设置单人和多人共享的同时活动对局上限，默认 100。单人首题在曲绘准备完成后有 90 秒供浏览器加载并确认。超时的对局记为中断并释放名额。
 

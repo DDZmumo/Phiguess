@@ -1,7 +1,7 @@
 const ezAsset=/^https:\/\/cdn\.phiguess\.cn\/assets\/(?:ez\/[a-f0-9-]{36}\.webp|ez-preload\/[a-f0-9-]{36}\.bin)$/;
 
 export async function fetchArtwork(fetcher:typeof fetch,path:string,init:RequestInit&{headers?:Record<string,string>}){
-  const response=await fetcher(path,{...init,headers:{...init.headers,Accept:'application/json'}});
+  const response=await fetcher(path,{...init,headers:{...init.headers,Accept:'application/json'},redirect:'error'});
   const type=response.headers.get('Content-Type')?.split(';',1)[0];
   if(!response.ok||type!=='application/json')return response;
   const {url}=await response.json();
