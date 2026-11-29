@@ -133,6 +133,7 @@
 .rank-player-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rank-player-guest{flex:none;color:#8c939e;font-size:11px;line-height:1;letter-spacing:1px}
 .rank-player-maintainer.rank-player-invitee{color:#ffab82;border-color:#ff744c88;background:#e854302b}
+.rank-player-maintainer.rank-player-noise{color:#ff7180;border-color:#ff718088;background:#ff718020}
 .rank-player-maintainer{
   flex:none;
   align-self:center;
