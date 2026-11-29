@@ -36,6 +36,7 @@ export function Leaderboard(){
       <span className="rank-player-copy">
         <span className="rank-player-name" title={p.name}>{p.name}</span>
         {MAINTAINER_USER_IDS.has(p.id)&&<small className="rank-player-maintainer">开发维护者</small>}
+        {p.id==='f3f34fa2-310b-44ae-9303-680c33bf890f'&&<small className="rank-player-maintainer rank-player-invitee">内测特邀嘉宾</small>}
         {p.isGuest&&<small className="rank-player-guest">游客</small>}
       </span>
     </span>
