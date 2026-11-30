@@ -7,6 +7,7 @@ import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {z} from 'zod';
 import {HttpException} from '@nestjs/common';
+import {RoomCode} from '../../../../packages/contracts/src';
 import {Db} from '../db';
 import {AliasSubmissionBanInput,LiftSubmissionBanInput,liftSubmissionBan,listSubmissionBans,setSubmissionBan} from '../alias-submission-bans';
 import {configuration} from '../config';
@@ -14,6 +15,7 @@ import {migrate} from '../../../../tools/migrate';
 import {Control,AdminError} from './control';
 import {monitor} from './metrics';
 import {managementCollections} from './collections';
+import {scheduleGuestRetirement} from '../guest-retirement';
 
 export async function startAdmin(){
   const config=configuration(),origin=new URL(process.env.PHIGUESS_ADMIN_ORIGIN||config.PUBLIC_ORIGIN);
@@ -24,15 +26,15 @@ export async function startAdmin(){
   const primaryAdmin=process.env.PHIGUESS_ADMIN_USER||'admin';
   const accounts=process.env.PHIGUESS_ADMIN_ACCOUNTS_FILE?z.array(z.object({name:z.string(),salt:z.string().regex(/^[a-f0-9]{32}$/),hash:z.string().regex(/^[a-f0-9]{64}$/),
     playerId:z.string().uuid().transform(id=>id.toLowerCase()).optional()})).parse(JSON.parse(await readFile(process.env.PHIGUESS_ADMIN_ACCOUNTS_FILE,'utf8'))):[];
-  const aliasModerators=new Set<string>();
+  const gameAdmins=new Set<string>();
   const seenAdminNames=new Set([primaryAdmin]);
   for(const {name,playerId} of accounts){
     if(seenAdminNames.has(name))continue;
     seenAdminNames.add(name);
-    if(playerId)aliasModerators.add(playerId);
+    if(playerId)gameAdmins.add(playerId);
   }
   const secret=digest(password),port=z.coerce.number().int().min(1).max(65535).parse(process.env.PHIGUESS_ADMIN_PORT??3020);
-  const app=express(),db=new Db(),control=new Control(db,config.GENERATED_ASSET_DIR,aliasModerators);
+  const app=express(),db=new Db(),control=new Control(db,config.GENERATED_ASSET_DIR,gameAdmins);
   const sessions=new Map<string,number>(),sessionLife=8*3600_000;
   const cookie={path:'/admin',httpOnly:true,sameSite:'strict' as const,secure:origin.protocol==='https:'};
   const session=(header:string='')=>header.match(/(?:^|;\s*)phiguess_admin=([a-f0-9]{64})(?:;|$)/)?.[1]??'';
@@ -63,7 +65,7 @@ export async function startAdmin(){
     next();
   });
   app.post('/admin/api/logout',(req,res)=>{sessions.delete(session(req.headers.cookie));res.clearCookie('phiguess_admin',cookie).json({ok:true});});
-  app.use('/admin/api/manage',managementCollections(db));
+  app.use('/admin/api/manage',managementCollections(db,control));
   const metrics=monitor();
   app.get('/admin/api/status',async(_req,res)=>{
     const start=performance.now();let databaseMs:number|null=null;
@@ -90,6 +92,11 @@ export async function startAdmin(){
   app.post('/admin/api/matches/:id/interrupt',async(req,res)=>{
     const id=z.string().uuid().parse(req.params.id);await control.interrupt(id);console.info('Admin interrupted match',id);res.json({ok:true});
   });
+  app.post('/admin/api/rooms/:code/dissolve',async(req,res)=>{
+    const code=RoomCode.parse(req.params.code);
+    await control.dissolveRoom(code);
+    console.info('Admin dissolved waiting room',code);res.json({ok:true});
+  });
   app.post('/admin/api/mode',async(req,res)=>{
     const input=z.object({mode:z.enum(['running','maintenance','stopped']),reason:z.string().trim().max(160).optional(),estimatedRecoveryAt:z.string().datetime().nullable().optional()}).parse(req.body);
     await control.setMode(input.mode,input.reason||(input.mode==='maintenance'?'游戏正在维护':'游戏后端已停止'),input.estimatedRecoveryAt??null);
@@ -109,10 +116,12 @@ export async function startAdmin(){
   });
   try{await migrate(db);await control.init();ready=true;}
   catch(error){listener.close();metrics.stop();await db.close();throw error;}
+  const stopGuestRetirement=scheduleGuestRetirement(db);
   return async()=>{
     ready=false;
     await new Promise<void>((ok,fail)=>listener.close(error=>error?fail(error):ok()));
-    metrics.stop();try{await control.close();}finally{await db.close();}
+    metrics.stop();
+    try{await stopGuestRetirement();await control.close();}finally{await db.close();}
   };
 }
 if(require.main===module)void startAdmin().then(close=>{

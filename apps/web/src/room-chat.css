@@ -32,7 +32,7 @@
 .room-chat-message[data-own=true]>header{flex-direction:row-reverse}
 .room-chat-message>header>.avatar-face{flex:none;width:24px;height:24px;transform:none;overflow:hidden;border:1px solid #ffffff38}
 .room-chat-message>header>.avatar-face img,.room-chat-member>.avatar-face img{width:100%;height:100%;object-fit:cover;transform:none}
-.room-chat-message>header strong{font-size:13px;font-weight:500;color:#dbe8f1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}
+.room-chat-message>header strong{font-family:var(--player-id-font);font-size:13px;font-weight:500;color:#dbe8f1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}
 .room-chat-tag{font:500 9.5px/16px Saira,sans-serif;font-style:normal;letter-spacing:.14em;padding:0 6px;color:#a9c3d4;border:1px solid #ffffff2e}
 .room-chat-tag[data-kind=host]{color:#1a1206;background:#f2c27a;border-color:#f2c27a}
 .room-chat-tag[data-kind=self]{color:#0b1218;background:#f4f8fb;border-color:#f4f8fb;margin-left:7px;vertical-align:1px}
@@ -77,7 +77,7 @@
 .room-chat-member[data-self=true]{border-left-color:#f4f8fb;background:linear-gradient(90deg,#ffffff12,transparent)}
 .room-chat-member>.avatar-face{width:36px;height:36px;transform:none;overflow:hidden;border:1px solid #ffffff2e}
 .room-chat-identity{display:flex;flex-direction:column;gap:3px;min-width:0}
-.room-chat-identity strong{font-size:15px;font-weight:400;color:#f4f8fb;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.room-chat-identity strong{font-family:var(--player-id-font);font-size:15px;font-weight:400;color:#f4f8fb;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .room-chat-identity small{font:400 10px Saira,sans-serif;letter-spacing:.14em;color:#7f91a5;white-space:nowrap}
 .room-chat-ready{color:#7f91a5}
 .room-chat-member[data-ready=true] .room-chat-ready{color:#5fd39a}

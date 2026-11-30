@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -41,18 +41,39 @@ function maintenanceFiling(): Plugin {
 }
 
 function cdnMetadata(): Plugin {
+  const configured=process.env.PHIGUESS_PUBLIC_ASSET_BASE?.trim();
+  const publicAssetBase=configured ? `${configured.replace(/\/+$/,'')}/` : undefined;
+  let publicBase='/';
   const bases=[
     ['phiguess-public-avatar-base',process.env.PHIGUESS_AVATAR_CDN_BASE?.trim()],
     ['phiguess-static-media-base',process.env.PHIGUESS_STATIC_MEDIA_BASE?.trim()],
   ];
   return {
     name: 'phiguess-cdn-metadata',
-    transformIndexHtml() {
-      return bases.flatMap(([name,base])=>base?[{
-        tag: 'meta',
-        attrs: {name,content:base},
-        injectTo: 'head',
-      }]:[]);
+    config() {
+      if (!publicAssetBase) return;
+      return {
+        experimental: {
+          renderBuiltUrl(filename, {type}) {
+            if (type === 'public' && !/^(?:fonts|library\/fonts)\//.test(filename)) {
+              return `${publicAssetBase}${filename}`;
+            }
+          },
+        },
+      };
+    },
+    configResolved(config) {
+      publicBase=publicAssetBase ?? config.base;
+    },
+    transformIndexHtml():HtmlTagDescriptor[] {
+      return [
+        {tag:'meta',attrs:{name:'phiguess-public-asset-base',content:publicBase},injectTo:'head'},
+        ...bases.flatMap<HtmlTagDescriptor>(([name,base])=>base?[{
+          tag: 'meta',
+          attrs: {name,content:base},
+          injectTo: 'head',
+        }]:[]),
+      ];
     },
   };
 }

@@ -10,8 +10,8 @@ import {parse} from './http';
 import {changeAliasProposalLifecycle,moderateAliasProposal} from './alias-moderation';
 import {activeSubmissionBan,lockSubmissionIp,submissionIp} from './alias-submission-bans';
 import {assertAllowedText} from './blocked-text';
+import {GAME_ADMINS} from './game-admins';
 
-export const ALIAS_MODERATORS=Symbol('AliasModerators');
 export const aliasKey=(name:string)=>toSimplifiedChinese(name.normalize('NFKC')).trim().toLowerCase().replace(/\s+/g,' ');
 export const aliasText=z.string().trim().min(1).max(40).regex(/^[^\p{Cc}\p{Cf}]+$/u);
 function registered(req:AuthRequest){
@@ -34,10 +34,10 @@ async function submissionQuota(sql:Sql,author:string):Promise<{createdAt:Date;qu
 @Controller('api/alias-proposals')
 export class AliasProposalsController {
   constructor(private readonly db:Db,private readonly auth:AuthService,
-    @Optional() @Inject(ALIAS_MODERATORS) private readonly moderators:ReadonlySet<string>=new Set()){}
+    @Optional() @Inject(GAME_ADMINS) private readonly moderators:ReadonlySet<string>=new Set()){}
   @Get() @Header('Cache-Control','private, no-store')
   async list(@Req() req:Request){
-    const user=req.headers.authorization?await this.auth.authenticate(req.headers.authorization.replace(/^Bearer /,'')):null;
+    const user=await this.auth.authenticateOptional(req.headers.authorization);
     return (await this.db.query<AliasProposal>(`SELECT p.id,p.song_id AS "songId",p.alias,p.author_id AS "authorId",
       u.name AS author,p.expires_at AS "expiresAt",p.status,p.moderation,p.yes,p.no,COALESCE(v.choice,0) AS "myVote"
       FROM alias_proposal_results p JOIN users u ON u.id=p.author_id JOIN songs s ON s.id=p.song_id
@@ -96,6 +96,9 @@ export class AliasProposalsController {
     const voter=registered(req),id=parse(UUID,proposalId);
     const {choice}=parse(z.object({choice:z.union([z.literal(-1),z.literal(0),z.literal(1)])}),body);
     return this.db.transaction(async sql=>{
+      const user=await sql.query(`SELECT id FROM users WHERE id=$1 AND deleted_at IS NULL
+        AND (NOT suspended OR suspended_until<=statement_timestamp()) FOR NO KEY UPDATE`,[voter]);
+      if(!user.rows.length)throw new UnauthorizedException();
       const locked=(await sql.query('SELECT author_id FROM alias_proposals WHERE id=$1 FOR UPDATE',[id])).rows[0];
       if(!locked)throw new NotFoundException('提案不存在。');
       const state=(await sql.query('SELECT status FROM alias_proposal_results WHERE id=$1',[id])).rows[0]!;

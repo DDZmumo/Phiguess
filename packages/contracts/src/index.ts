@@ -18,8 +18,44 @@ export function normalizeChallengeSettings(difficulty:Difficulty,rounds:number,r
 }
 export const RoundIndex=z.number().int().min(0).max(2147483647);
 export const UUID = z.string().uuid();
-export const GuestInput = z.object({ name: z.string().trim().min(1).max(24) }).strict();
+const UUID_SHAPE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Sign-in accepts a player name, an email or a UUID in one field, so names may not look like the other two. */
+export function detectLoginMethod(identifier:string):'email'|'uuid'|'name'{
+  const value=identifier.normalize('NFKC').trim();
+  if(UUID_SHAPE.test(value))return 'uuid';
+  if(value.includes('@'))return 'email';
+  return 'name';
+}
+export const PLAYER_NAME_RESERVED_MESSAGE='玩家名不能是邮箱或 UUID 格式。';
+/** A name chosen by a player (registration, guest upgrade, rename). */
+export const PlayerName=z.string().trim().transform(v=>v.normalize('NFKC')).pipe(z.string().min(1).max(24))
+  .refine(name=>detectLoginMethod(name)==='name',{message:PLAYER_NAME_RESERVED_MESSAGE});
+export const PlayerNameInput = z.object({ name: PlayerName }).strict();
 export const LoginInput=z.object({name:z.string().trim().transform(v=>v.normalize('NFKC')).pipe(z.string().min(1).max(24)),password:z.string().min(8).max(128)}).strict();
+export const EmailAddress=z.string().trim().pipe(z.email().max(254)).transform(value=>value.toLowerCase());
+export const EmailCodeRequest=z.object({email:EmailAddress}).strict();
+export const PublicEmailCodeRequest=EmailCodeRequest.extend({purpose:z.enum(['register','password-reset'])});
+export const EmailVerificationInput=EmailCodeRequest.extend({code:z.string().trim().regex(/^[0-9]{6}$/)});
+export const RegisterInput=LoginInput.extend({...EmailVerificationInput.shape,name:PlayerName});
+export const PasswordResetInput=EmailVerificationInput.extend({password:LoginInput.shape.password});
+export const LoginMethod=z.enum(['email','uuid','name']);
+export type LoginMethod=z.infer<typeof LoginMethod>;
+const signInPassword={password:LoginInput.shape.password};
+export const AccountLoginInput=z.union([
+  z.discriminatedUnion('method',[
+    z.object({method:z.literal('name'),identifier:LoginInput.shape.name,...signInPassword}).strict(),
+    z.object({method:z.literal('email'),identifier:EmailAddress,...signInPassword}).strict(),
+    z.object({method:z.literal('uuid'),identifier:z.string().trim().pipe(UUID),...signInPassword}).strict(),
+  ]),
+  // Without a method the server works out whether the identifier is a UUID, an email or a player name.
+  z.object({identifier:z.string().trim().min(1).max(254),...signInPassword}).strict()
+    .transform(({identifier,password})=>({method:undefined,identifier,password})),
+  LoginInput.transform(({name,password})=>({method:'name' as const,identifier:name,password})),
+]);
+export interface PlayerIdentity {
+  id:string; name:string; avatarUrl?:string|null; accountType?:'guest'|'account'; guestUpgradeDeadline?:string;
+  emailVerified?:boolean; emailBindingDeadline?:string; gameRestricted?:boolean;
+}
 export const ArtworkScope=z.enum(['main','non-main','removed','april-fools']);
 export type ArtworkScope=z.infer<typeof ArtworkScope>;
 export const GameOptions = z.object({
@@ -62,6 +98,7 @@ export type NoiseHitInput=z.infer<typeof NoiseHitInput>;
 export const ResultPublicationInput=z.object({published:z.boolean()}).strict();
 export const GuessInput = z.object({ requestId: UUID, round: RoundIndex, songId: UUID.optional(), answer: z.string().trim().min(1).max(200).optional() }).strict().refine(v => Boolean(v.songId) !== Boolean(v.answer), 'Provide songId or answer, but not both');
 export type GuessInput = z.infer<typeof GuessInput>;
+export interface GuessOutcome {correct:boolean;score:number;elapsedMs:number;command?:'god'}
 export const RoomCode = z.string().regex(/^[A-Z2-9]{6}$/);
 export const RoomVisibility=z.enum(['public','private']);
 export type RoomVisibility=z.infer<typeof RoomVisibility>;
@@ -78,6 +115,7 @@ export const DOWNGRADE_HINT_LABEL = '得分减少，难度下降';
 export interface GuessingActivity { players:number }
 export interface PlayerView { id: string; name: string; avatarUrl?:string|null; score: number; answered: boolean; health?:number;dead?:boolean;survivalMs?:number;round?:number;skipped?:boolean }
 export interface MatchView {
+  godMode?:true;
   loadingDeadlineAt?:number;
   loadingForceStartAt?:number;
   hostId?:string;
@@ -138,12 +176,15 @@ export interface MatchResultView {
 }
 export type Ack<T> = { ok: true; data: T } | { ok: false; error: string };
 export interface ServerToClientEvents {
+  'player:banned': () => void;
+  'room:player-banned': (notice: RoomBanNotice) => void;
   'room:removed': (notice: RoomRemovalNotice) => void;
   'room:state': (room: RoomView) => void;
   'room:chat': (event: RoomChatEvent) => void;
   'match:state': (match: MatchView) => void;
 }
-export interface RoomRemovalNotice {code:string;matchId?:string;reason:'loading-timeout'|'forced-start'|'left-loading'|'kicked'}
+export interface RoomRemovalNotice {code:string;matchId?:string;reason:'loading-timeout'|'forced-start'|'left-loading'|'kicked'|'admin-dissolved'}
+export interface RoomBanNotice {code:string;playerName:string;dissolved:boolean;matchId?:string}
 // Mutations use authenticated HTTP; sockets subscribe to state updates only.
 export interface ClientToServerEvents {
   'room:subscribe': (input: { code: string }, ack: (result: Ack<RoomView>) => void) => void;

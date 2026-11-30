@@ -14,7 +14,7 @@ import { ApiError, errorMessage, type Hint, type Progress } from './api';
 import { useLive, useReducedMotion, useServerTime } from './hooks';
 import { useStore } from './store';
 import { Back, gsap, Settings, useGSAP, UserChip,modeTransitionDuration } from './visual';
-import { resolveHealthCapacity, type MatchView } from '../../../packages/contracts/src';
+import { resolveHealthCapacity, type GuessOutcome, type MatchView } from '../../../packages/contracts/src';
 import { SongRail } from './SongRail';
 import { HintStrip } from './HintStrip';
 import { OriginalReveal } from './OriginalReveal';
@@ -117,6 +117,8 @@ export function Game({id}:{id:string}) {
   const {data:match,setData:setMatchView,error:loadError,errorStatus}=useLive<MatchView>('match',id),now=useServerTime(match),session=usePlaySession()!;
   const endingBlack=useRef<HTMLDivElement>(null),wasActive=useRef(false),reduce=useReducedMotion();
   const [settings,setSettings]=useState(false),[answer,setAnswer]=useState(runtime?.answerDraft??''),[submission,setSubmission]=useState<{round:number}|null>(null),[error,setError]=useState('');
+  const [godModePlayer,setGodModePlayer]=useState<string|null>(null);
+  useEffect(()=>{if(match?.godMode)setGodModePlayer(session.user.id);},[match?.godMode,session.user.id]);
   const submissionRef=useRef<{round:number}|null>(null),composingAnswer=useRef(false),answerInput=useRef<HTMLInputElement>(null);
   useEffect(()=>{composingAnswer.current=false;},[id,match?.round]);
   const [progress,setProgress]=useState<Progress[]>([]),[hints,setHints]=useState<Hint[]>([]),[hintBusy,setHintBusy]=useState(false);
@@ -319,7 +321,13 @@ export function Game({id}:{id:string}) {
         if(!isCurrent())return;
         request={round,answer:value,requestId:createRequestId()};pending.current=request;
       }
-      const result=await api<{correct:boolean;score:number}>(`matches/${id}/guesses`,'POST',request);
+      const result=await api<GuessOutcome>(`matches/${id}/guesses`,'POST',request);
+      if(result.command==='god'){
+        setGodModePlayer(session.user.id);
+        if(pending.current?.requestId===request.requestId)pending.current=null;
+        if(isCurrent()){updateAnswer('');setNotice(null);}
+        return;
+      }
       if(!isCurrent())return;
       if(pending.current?.requestId===request.requestId)pending.current=null;
       if(result.correct){if(!noticed.current.has(`${request.round}:perfect`)&&!noticed.current.has(`${request.round}:good`))playSound('answer.correct');showNotice((wrongAttempts.current.get(request.round)??0)===0?'perfect':'good',request.round);}
@@ -362,7 +370,7 @@ export function Game({id}:{id:string}) {
     <SongRail noiseClock={{skipFlashAt,round:match.round,startsAt:match.startsAt,deadline:match.deadline,now:noiseNow}} match={{...match,round:visualRound??match.round,difficulty:imageDifficulty}} progress={progress}
       hintDisabled={!playing||hintBusy||visibleHints.every(i=>hints.some(h=>h.index===i))}
       onHint={()=>void reveal(visibleHints.find(i=>!hints.some(h=>h.index===i))??0)} onSettings={()=>{if(runtime){runtime.event('settings');return;}setSettings(true);playSound('ui.confirm');}}/>
-    <div className="game-player-header"><div className="game-score" aria-label="当前分数"><span>SCORE</span><b>{(match.players.find(p=>p.id===session.user.id)?.score??0).toLocaleString()}</b></div><UserChip/></div>
+    <div className="game-player-header">{godModePlayer===session.user.id&&<span className="game-god-mode" role="status">上帝模式 · 本局</span>}<div className="game-score" aria-label="当前分数"><span>SCORE</span><b>{(match.players.find(p=>p.id===session.user.id)?.score??0).toLocaleString()}</b></div><UserChip/></div>
     <Artwork onLoadError={setImageLoadFailed} portalZoom={match.mode==='room'} skipFlashAt={skipFlashAt} id={id} round={round} started={started||Boolean(match.awaitingReady)||visualRound===round} visible={started||complete} canPreload={started} complete={complete} difficulty={imageDifficulty} onReady={onArtReady} progress={progress} startsAt={match.startsAt} deadline={match.deadline} now={noiseNow} answered={answered&&!Boolean(selfPlayer?.skipped)} imageKey={imageDifficulty===match.difficulty?match.imageKey:undefined} totalRounds={match.totalRounds}/>
     {round===0&&!started&&!complete&&<div className="round-countdown" aria-live="polite" aria-label={`倒计时 ${seconds}`}>{seconds}</div>}
     <form className="guess-input-row" onSubmit={submit}>

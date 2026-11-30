@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import {seedRegisteredPlayer} from './fixtures/registered-player';
 import assert from 'node:assert/strict';
 import {spawn,type ChildProcess} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -106,7 +107,11 @@ test('a planned process restart resumes solo progress, independent room rounds a
   }
   const first=await start();
   const [soloPlayer,host,guest,fixedHost,fixedGuest]=await Promise.all(
-   Array.from({length:5},(_,index)=>request<Guest>('auth/guest',undefined,{name:'Restart player '+index})));
+   Array.from({length:5},async(_,index)=>{
+    const name='Restart player '+index;
+    await seedRegisteredPlayer(db,name);
+    return request<Guest>('auth/login',undefined,{name,password:'fixture-password'});
+   }));
   const solo=await request<MatchView>('matches/practice',soloPlayer!.token,{difficulty:'hd',rounds:5,roundSeconds:30,healthCapacity:20},true);
   const infinite=await playRoom(host!,guest!,true),fixed=await playRoom(fixedHost!,fixedGuest!,false);
   const soloReady=await ready(solo,soloPlayer!);

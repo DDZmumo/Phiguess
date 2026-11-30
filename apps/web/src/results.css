@@ -93,7 +93,7 @@
 .result-player-avatar .avatar-face{width:100%;height:100%;transform:none}
 .result-player-avatar .avatar-face img{width:100%;height:100%;object-fit:cover;transform:none}
 .result-player-name{flex:1;min-width:0}
-.result-player-name strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:21px;font-weight:400;line-height:1.4}
+.result-player-name strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--player-id-font);font-size:21px;font-weight:400;line-height:1.4}
 .result-player-name small{display:block;margin-top:5px;font-size:10px;letter-spacing:1px;color:#91a8bd}
 .result-ranking-return{right:-14px;bottom:16px;visibility:hidden;opacity:0}
 .is-portrait .result-ranking-heading{left:182px;top:132px;font-size:27px}

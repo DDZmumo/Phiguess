@@ -18,6 +18,8 @@ import {useSlidingTabs} from './use-sliding-tabs';
 import {useRoomNavigationFade} from './use-room-navigation-fade';
 import {AnswerTint} from './AnswerNotice';
 import {clearRoomNotice,readRoomNotice} from './room-removal';
+import { GuestUpgradeReminder } from './GuestUpgradeReminder';
+import { LoginDialog } from './LoginDialog';
 
 const labels={practice:'单人游戏',room:'多人房间'};
 const QQ_GROUP_NUMBER='1138164982';
@@ -71,10 +73,11 @@ function HubGroupLink(){
   </div>;
 }
 
-export function Hub({route='/account'}:{route?:string}) {
+export function Hub({route='/account',guestReminderEnabled=true}:{route?:string;guestReminderEnabled?:boolean}) {
   const session=useStore(s=>s.session),setSession=useStore(s=>s.setSession),preferences=useStore(s=>s.preferences);
   const setMatch=useStore(s=>s.setMatch),setRoom=useStore(s=>s.setRoom),matchId=useStore(s=>s.matchId),roomCode=useStore(s=>s.roomCode);
   const inRoom=MULTIPLAYER_ENABLED&&Boolean(session&&roomCode);
+  const gameHome=route==='/account'||route==='/account/';
   const fromRoomList=MULTIPLAYER_ENABLED&&route==='/account/multiplayer';
   const tab:HubTab=route==='/account/leaderboard'?'board':route==='/account/aliases'?'aliases':route==='/account/settings'?'settings':'game';
   const [mode,setMode]=useState<'practice'|'room'>(inRoom||fromRoomList?'room':'practice');
@@ -93,18 +96,19 @@ export function Hub({route='/account'}:{route?:string}) {
   const [libraryVisited,setLibraryVisited]=useState(tab==='aliases');
   const [footerExpanded,setFooterExpanded]=useState(false),[footerActivity,setFooterActivity]=useState(0);
   const [returningTitle,setReturningTitle]=useState(false);
-  const [name,setName]=useState(session?.user.name||''),[editing,setEditing]=useState(!session),[pending,setPending]=useState(false),[error,setError]=useState(readRoomNotice);
+  const [name,setName]=useState(session?.user.name||''),[editing,setEditing]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState(readRoomNotice);
   useEffect(()=>{
     clearRoomNotice();const notice=(event:Event)=>{setError((event as CustomEvent<string>).detail);clearRoomNotice();};
     window.addEventListener('phiguess:room-removed',notice);return()=>window.removeEventListener('phiguess:room-removed',notice);
   },[]);
-  const [authMode,setAuthMode]=useState<'guest'|'login'>('guest'),[password,setPassword]=useState(''),[loginOpen,setLoginOpen]=useState(false);
-  const showAuth=!session||loginOpen;
+  const [authOpen,setAuthOpen]=useState(false);
+  const showAuth=!session;
   const avatarInput=useRef<HTMLInputElement>(null);
   const root=useRef<HTMLElement>(null),card=useRef<HTMLElement>(null),gamePanel=useRef<HTMLDivElement>(null),boardPanel=useRef<HTMLDivElement>(null),libraryPanel=useRef<HTMLDivElement>(null),settingsPanel=useRef<HTMLDivElement>(null);
   const launchShade=useRef<HTMLDivElement>(null),launchLocked=useRef(false);
   const [launchPhase,setLaunchPhase]=useState<'idle'|'armed'|'leaving'>('idle'),reduce=useReducedMotion();
   const roomFade=useRoomNavigationFade(reduce);
+  const reminderDeadline=session?.user.accountType==='guest'?session.user.guestUpgradeDeadline:session?.user.emailBindingDeadline;
   const cover=useCover(),[checkingActive,setCheckingActive]=useState(Boolean(session));
   useEffect(()=>{
     if(!footerExpanded)return;
@@ -129,7 +133,6 @@ export function Hub({route='/account'}:{route?:string}) {
     prepareTab();
     go(next==='game'?'/account':next==='board'?'/account/leaderboard':next==='aliases'?'/account/aliases':'/account/settings');
   }
-  useEffect(()=>{if(!session)setEditing(true);},[session]);
   useEffect(()=>{
     if(!session){setCheckingActive(false);return;}let alive=true;setCheckingActive(true);
     const refresh=()=>void api<{match:{id:string;mode:string}|null}>('me/active').then(active=>{if(alive){setMatch(active.match?.id??null);setCheckingActive(false);}}).catch(()=>{if(alive)setCheckingActive(true);});
@@ -238,17 +241,21 @@ export function Hub({route='/account'}:{route?:string}) {
     setRoomArtworkSelected(nextMode==='room'&&inRoom);resetRoomActions();setScopeExpanded(false);setLaunchPhase('idle');setError('');playSound('ui.select');
   }
   async function profile(e:FormEvent) {
-    e.preventDefault();if(!name.trim()||pending)return;
-    if(showAuth&&authMode==='login'&&(password.length<8||password.length>128)){setError('密码需为 8–128 个字符。');return;}
+    e.preventDefault();if(!session||!name.trim()||pending)return;
     setPending(true);setError('');
     try {
-      if(showAuth){
-        if(authMode==='login')setSession(await api<Session>('auth/login','POST',{name:name.trim(),password}));
-        else if(!session)setSession(await api<Session>('auth/guest','POST',{name:name.trim()}));
-        setLoginOpen(false);setPassword('');
-      }else if(session){const user=await api<Session['user']>('me/name','POST',{name:name.trim()});setSession({...session,user});}
-      setEditing(false);playSound(showAuth?'ui.notice':'ui.confirm');
+      const user=await api<Session['user']>('me/name','POST',{name:name.trim()});
+      setSession({...session,user});
+      setEditing(false);playSound('ui.confirm');
     }catch(e){setError(errorMessage(e));}finally{setPending(false);}
+  }
+  function allowGame(){
+    if(!session){setAuthOpen(true);return false;}
+    const {emailBindingDeadline,gameRestricted}=session.user;
+    if(gameRestricted||emailBindingDeadline&&Date.parse(emailBindingDeadline)<=Date.now()){
+      setError('请绑定邮箱后继续游戏。');return false;
+    }
+    return true;
   }
   async function enterJoinedRoom(code:string){
     const token=session?.token,current=useStore.getState();
@@ -263,7 +270,7 @@ export function Hub({route='/account'}:{route?:string}) {
   async function start(nextMode:'practice'|'room'=mode) {
     if(nextMode==='room'&&!MULTIPLAYER_ENABLED)return;
     if(inRoom){if(nextMode==='room')await returnRoom();return;}
-    if(!session){setEditing(true);setError('先填写昵称，建立你的玩家档案。');return;}
+    if(!allowGame())return;
     if(pending||checkingActive||matchId||launchLocked.current)return;
     if(nextMode==='practice'){
       if(launchPhase==='idle'){setLaunchPhase('armed');playSound('ui.select');return;}
@@ -278,7 +285,7 @@ export function Hub({route='/account'}:{route?:string}) {
   async function joinRoom(event:FormEvent){
     event.preventDefault();
     if(!MULTIPLAYER_ENABLED||inRoom||joinPhase!=='input'||pending||checkingActive||matchId||launchLocked.current)return;
-    if(!session){setEditing(true);setError('先填写昵称，建立你的玩家档案。');return;}
+    if(!allowGame())return;
     const code=joinCode.trim().toUpperCase();if(!/^[A-Z2-9]{6}$/.test(code))return;
     setPending(true);setError('');
     try{
@@ -287,7 +294,7 @@ export function Hub({route='/account'}:{route?:string}) {
     }catch(e){setError(e instanceof ApiError&&e.status===404?'房间不存在或已关闭，请检查房间码。':errorMessage(e));}finally{setPending(false);}
   }
   async function returnRoom() {
-    if(!MULTIPLAYER_ENABLED||!session||!roomCode||pending)return;setPending(true);setError('');
+    if(!MULTIPLAYER_ENABLED||!session||!roomCode||pending||!allowGame())return;setPending(true);setError('');
     const roomEpoch=useStore.getState().roomEpoch;
     try{
       await api<RoomView>(`rooms/${roomCode}`);
@@ -302,7 +309,6 @@ export function Hub({route='/account'}:{route?:string}) {
   }
   function openRoomList(){
     if(pending||launchLocked.current)return;
-    if(!session){setEditing(true);setError('先填写昵称，建立你的玩家档案。');return;}
     cancelJoin();playSound('ui.select');go('/rooms');
   }
   async function abandonRoom(){
@@ -342,25 +348,28 @@ export function Hub({route='/account'}:{route?:string}) {
         <header className="hub-section-heading">
           <h1>玩家信息<span className="hub-heading-english">PLAYER INFO</span></h1>
           <GuessingCount active={tab==='game'}/>
-          <div className="hub-profile-actions">{session&&session.user.accountType!=='account'&&!loginOpen&&<button className="slant white small" onClick={()=>{playSound('ui.select');setAuthMode('login');setLoginOpen(true);setPassword('');setError('');}}><span>登录账号</span></button>}<button className="slant white small" onClick={()=>{playSound('ui.select');setName(session?.user.name||'');setEditing(true);}}><span>{session?'编辑资料':'建立档案'}</span></button></div>
+          {session&&<div className="hub-profile-actions">
+            {tab==='game'&&guestReminderEnabled&&reminderDeadline&&
+              <GuestUpgradeReminder key={`${session.user.id}:${session.user.accountType}`} session={session} deadline={reminderDeadline}
+                autoEnabled={gameHome&&tabPhase==='idle'&&!returningTitle&&launchPhase==='idle'&&!roomFade.active}
+                entryDelay={Math.max(titleTransitionTiming(reduce).enter,modeTransitionDuration(reduce))*1000}/>}
+            <button className="slant white small" onClick={()=>{playSound('ui.select');setName(session.user.name);setEditing(true);}}><span>编辑资料</span></button>
+          </div>}
         </header>
         <section ref={card} className={`hub-profile ${showAuth?'hub-profile-auth':''}`} aria-label="玩家资料卡片">
           <div className="hub-profile-main">
             <button className="hub-avatar" aria-label="上传玩家头像" disabled={!session||pending} onClick={()=>avatarInput.current?.click()} title={session?'上传或更换头像':'先建立玩家档案'}><Avatar user={session?.user}/><span className="hub-avatar-label">更换</span></button>
             <input ref={avatarInput} hidden aria-label="头像图片文件" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{void avatar(e.target.files?.[0]);e.target.value='';}}/>
             <div className="hub-identity">
-              <span className="hub-player-kind">{session&&!loginOpen?(session.user.accountType==='account'?'PLAYER / 已登录':'PLAYER / 游客'):'WELCOME / 玩家身份'}</span>
-              {showAuth?<form className={`hub-auth-form ${authMode==='guest'?'guest-mode':''}`} onSubmit={profile}>
-                <div className="hub-auth-modes" role="group" aria-label="身份方式"><button type="button" aria-pressed={authMode==='guest'} disabled={pending} onClick={()=>{if(authMode!=='guest')playSound('ui.select');setAuthMode('guest');setPassword('');setError('');}}>游客</button><button type="button" aria-pressed={authMode==='login'} disabled={pending} onClick={()=>{if(authMode!=='login')playSound('ui.select');setAuthMode('login');setError('');}}>登录</button></div>
-                <div className="hub-auth-fields"><input aria-label="玩家名" placeholder="玩家名" autoComplete="username" autoCorrect="off" autoCapitalize="none" spellCheck={false} maxLength={24} required value={name} disabled={pending} onChange={e=>setName(e.target.value)}/>{authMode==='login'&&<input aria-label="密码" placeholder="密码（8–128 位）" type="password" autoComplete="current-password" minLength={8} maxLength={128} required value={password} disabled={pending} onChange={e=>setPassword(e.target.value)}/>}<button type="submit" className="hub-auth-submit" disabled={pending||!name.trim()||(authMode==='login'&&password.length<8)}>{pending?'请稍候':authMode==='login'?'登录 / 注册':'游客进入'}</button>{session&&<button type="button" disabled={pending} onClick={()=>{playSound('ui.back');setLoginOpen(false);setPassword('');setError('');}}>取消</button>}</div>
-                <small className="hub-auth-help">{authMode==='login'?'未注册的玩家名将自动注册，已注册则验证密码登录。':'游客也可参加排行榜，身份保存在当前浏览器。'}</small>
-              </form>:editing?<form onSubmit={profile}><input aria-label="玩家昵称" placeholder="输入玩家昵称" autoCorrect="off" autoCapitalize="none" spellCheck={false} maxLength={24} value={name} onChange={e=>setName(e.target.value)}/><button type="submit" aria-label="保存玩家昵称" disabled={pending||!name.trim()}><Check size={24}/></button></form>:<strong>{session?.user.name}</strong>}
-              <span className="hub-player-id">{session&&!loginOpen?`ID  ${session.user.id.slice(0,12)}`:''}</span>
+              <span className="hub-player-kind">{session?(session.user.accountType==='guest'?'PLAYER / 游客':'PLAYER / 已登录'):'WELCOME / 玩家身份'}</span>
+              {showAuth?<button type="button" className="slant white hub-auth-trigger" onClick={()=>{setError('');setAuthOpen(true);}}><span>登录 / 注册</span></button>
+                :editing?<form onSubmit={profile}><input className="player-id" aria-label="玩家昵称" placeholder="输入玩家昵称" autoCorrect="off" autoCapitalize="none" spellCheck={false} maxLength={24} value={name} onChange={e=>setName(e.target.value)}/><button type="submit" aria-label="保存玩家昵称" disabled={pending||!name.trim()}><Check size={24}/></button></form>:<strong>{session?.user.name}</strong>}
+              <span className="hub-player-id">{session?`ID  ${session.user.id.slice(0,12)}`:''}</span>
             </div>
-            {session&&!loginOpen&&<button type="button" className="hub-signout" onClick={async()=>{try{await api('auth/logout','POST');playSound('ui.back');setSession(null);setName('');setPassword('');setLoginOpen(false);}catch(e){setError(errorMessage(e));}}} aria-label="退出当前玩家身份"><span className="hub-profile-action-label"><LogOut size={17}/><span>登出</span></span></button>}
+            {session&&<button type="button" className="hub-signout" onClick={async()=>{try{await api('auth/logout','POST');playSound('ui.back');setSession(null);setName('');}catch(e){setError(errorMessage(e));}}} aria-label="退出当前玩家身份"><span className="hub-profile-action-label"><LogOut size={17}/><span>登出</span></span></button>}
             <div className="hub-tutorial-actions">
               <SettingSwitch className="hub-skip-transition" label="跳过难度选择过场" checked={preferences.skipDifficultyTransition??false} onChange={skipDifficultyTransition=>useStore.getState().updatePreferences({skipDifficultyTransition})}/>
-              <button type="button" className="hub-tutorial-entry" onClick={()=>go('/tutorial')} aria-label="新手教程"><span className="hub-profile-action-label">新手教程<ArrowRight size={18} aria-hidden="true"/></span></button>
+              <button type="button" className="hub-tutorial-entry" onClick={()=>{if(allowGame())go('/tutorial');}} aria-label="新手教程"><span className="hub-profile-action-label">新手教程<ArrowRight size={18} aria-hidden="true"/></span></button>
             </div>
           </div>
         </section>
@@ -374,7 +383,7 @@ export function Hub({route='/account'}:{route?:string}) {
               </button>;
             })}
           </div>
-          <div id="hub-content-options" className="hub-solo-options" data-expanded={contentExpanded} aria-hidden={!contentExpanded} inert={!contentExpanded}>
+          <div id="hub-content-options" className="hub-solo-options" data-mode={mode} data-expanded={contentExpanded} aria-hidden={!contentExpanded} inert={!contentExpanded}>
             <div className="hub-solo-clip"><div className="hub-mode-list" aria-label={mode==='practice'?'选择单人游戏内容':'选择多人游戏内容'}>
               <div className={`hub-artwork-option ${mode==='practice'?'has-settings':''}`}>
                 <button className={`hub-mode hub-artwork-mode selected ${(mode==='practice'?launchPhase!=='idle':roomContentSelected)?'is-armed is-mode-chosen':''}`} aria-label={mode==='practice'&&launchPhase!=='idle'?'曲绘，开始':'曲绘'} aria-expanded={mode==='room'?roomContentSelected:undefined} aria-pressed={mode==='room'?roomContentSelected:undefined} aria-controls={mode==='room'?'hub-room-actions':undefined} disabled={pending||(!inRoom&&(checkingActive||Boolean(matchId)))||launchPhase==='leaving'} onClick={()=>{
@@ -419,7 +428,7 @@ export function Hub({route='/account'}:{route?:string}) {
               </div></div>
             </div>
             </div></div>
-          {matchId&&<div className="hub-actions"><button className="slant white continue-challenge" onClick={()=>go(`/play/${matchId}`)}><span>继续上次挑战<ArrowRight size={23}/></span></button></div>}
+          {matchId&&<div className="hub-actions"><button className="slant white continue-challenge" onClick={()=>{if(allowGame())go(`/play/${matchId}`);}}><span>继续上次挑战<ArrowRight size={23}/></span></button></div>}
 
           </section>
         </div>
@@ -435,5 +444,6 @@ export function Hub({route='/account'}:{route?:string}) {
     </div><HubGroupLink/><IcpLink/></div>
     <div ref={launchShade} className="hub-launch-shade" aria-hidden="true"/>
     <div ref={roomFade.shade} className="room-navigation-shade" data-active={roomFade.active} aria-hidden="true"/>
+    {authOpen&&!session&&tab==='game'&&guestReminderEnabled&&<LoginDialog onClose={()=>setAuthOpen(false)}/>}
   </section>;
 }

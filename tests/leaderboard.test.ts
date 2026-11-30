@@ -10,6 +10,7 @@ import type {AuthService} from '../apps/server/src/auth';
 import type {CatalogService} from '../apps/server/src/catalog';
 import type {Events} from '../apps/server/src/events';
 import type {MediaService} from '../apps/server/src/media';
+import type {RoomsService} from '../apps/server/src/rooms';
 import {migrate} from '../tools/migrate';
 import {withReferencePlayer} from '../apps/server/src/leaderboard-reference';
 import {performanceBadgeTotals} from '../packages/game-core/src';
@@ -29,7 +30,7 @@ test('Infinity leaderboards isolate difficulty, HP and time and count exhausted 
  const db=new Db();try{
   await migrate(db);const a=randomUUID(),b=randomUUID();await db.query('INSERT INTO users(id,name,avatar_key) VALUES($1,$2,$5),($3,$4,NULL)',[a,'Infinity A',b,'Infinity B','fixture-avatar.webp']);
   const song=randomUUID(),artwork=randomUUID();await db.query('INSERT INTO songs(id,title) VALUES($1,$2)',[song,'Leaderboard fixture']);await db.query("INSERT INTO artworks(id,song_id,version,difficulty,storage_key,mime,bytes) VALUES($1,$2,'fixture','at',$3,'image/svg+xml',1)",[artwork,song,`${artwork}.svg`]);
-  const games=new GamesService(db,{} as CatalogService,{} as Events),controller=new PublicController(db,{} as AuthService,{} as CatalogService,games,{} as MediaService);
+  const games=new GamesService(db,{} as CatalogService,{} as Events),controller=new PublicController(db,{} as AuthService,{} as CatalogService,games,{} as MediaService,{} as RoomsService);
   async function seed(user:string,score:number,options:{difficulty?:string;capacity?:number;seconds?:number;rounds?:number;status?:string;mode?:string;enabled?:boolean;rules?:string;health?:number;published?:boolean;total?:number}={}){
    const id=randomUUID(),capacity=options.capacity??20;
    await db.query('INSERT INTO matches(id,mode,difficulty,status,rules_version,round_count,round_seconds,health_enabled,health_capacity) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[id,options.mode??'practice',options.difficulty??'at',options.status??'finished',options.rules??RULES_VERSION,options.rounds??0,options.seconds??30,options.enabled??capacity>0,capacity]);

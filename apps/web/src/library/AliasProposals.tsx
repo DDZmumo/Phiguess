@@ -113,7 +113,7 @@ export function AliasProposals({catalog,active}:{catalog:LibraryCatalog|null;act
       return <article key={p.id} className="proposal-card" data-status={p.status}>
         <div className="proposal-cover">{song?.image&&<img src={publicAsset(song.image)} alt=""/>}<span>{song?.title??'…'}</span></div>
         <div className="proposal-info">
-          <div className="proposal-head"><small>{p.author} 投稿</small><small className="proposal-state">{state}</small></div>
+          <div className="proposal-head"><small><span className="player-id">{p.author}</span> 投稿</small><small className="proposal-state">{state}</small></div>
           <strong title={p.alias}>{p.alias}</strong>
           <div className="proposal-meter" data-threshold={p.no>0} role="img" aria-label={`赞成 ${p.yes} 票，反对 ${p.no} 票${p.no>0?'，至少需要 67% 赞成票':''}`}>
             <i className="proposal-meter-yes" style={{width:`${yesWidth}%`}}/>

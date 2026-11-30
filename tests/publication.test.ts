@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {Test} from '@nestjs/testing';
 import type {INestApplication} from '@nestjs/common';
 import {AppModule,configureApp} from '../apps/server/src/app';
-import {AuthService} from '../apps/server/src/auth';
+import {seedLegacyGuest} from './fixtures/legacy-guest';
 import {Db} from '../apps/server/src/db';
 import {GamesService} from '../apps/server/src/games';
 import {RULES_VERSION} from '../packages/contracts/src';
@@ -17,7 +17,7 @@ test('Infinity results require explicit publication and retain private history',
  const db=new Db();let app:INestApplication|undefined;
  try{
   await migrate(db);const module=await Test.createTestingModule({imports:[AppModule]}).compile();app=module.createNestApplication({logger:false,bodyParser:false});configureApp(app);await app.listen(0,'127.0.0.1');
-  const games=app.get(GamesService),auth=app.get(AuthService),base=await app.getUrl(),user=await auth.createGuest('Publication'),other=await auth.createGuest('Other');
+  const games=app.get(GamesService),base=await app.getUrl(),user=await seedLegacyGuest(db,'Publication'),other=await seedLegacyGuest(db,'Other');
   async function seed(score:number,status='finished',rounds=0){const id=randomUUID();await db.query("INSERT INTO matches(id,mode,difficulty,status,rules_version,health_capacity,health_enabled,round_count,round_seconds) VALUES($1,'practice','in',$2,$3,20,true,$4,30)",[id,status,RULES_VERSION,rounds]);await db.query('INSERT INTO match_players(match_id,user_id,score,correct,health) VALUES($1,$2,$3,2,0)',[id,user.user.id,score]);return id;}
   const board=async()=>(await games.leaderboard({difficulty:'in',healthCapacity:20,roundSeconds:30})).filter(player=>!player.isReference);
   async function action(id:string,body:unknown,token:string|undefined=user.token){const response=await fetch(`${base}/api/matches/${id}/publication`,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify(body)});return {status:response.status,body:await response.json() as any};}

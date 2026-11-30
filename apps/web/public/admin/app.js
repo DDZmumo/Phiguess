@@ -3,7 +3,7 @@ const el=id=>document.getElementById(id);
 let status=null,aliases=[],signed=false,working=false,operation=null,epoch=0,loading=false,toastTimer=0,lastOk=0;
 let matchFilter='',aliasFilter='open';
 const modeLabel={running:'运行中',maintenance:'维护中',stopped:'已停止'};
-const phaseLabel={loading:'加载中',active:'答题中',waiting:'等待中'};
+const phaseLabel={loading:'加载中',playing:'答题中',reveal:'揭晓中',waiting:'等待开局'};
 const GiB=2**30;
 
 /* ---------- helpers ---------- */
@@ -92,7 +92,7 @@ function paintService(data){
   const state=serviceState(data);
   el('service').dataset.mode=state.key;el('mode').textContent=state.label;
   el('top-status').dataset.mode=state.key;el('top-status').querySelector('span').textContent=`${state.label} · v${data.version}`;
-  el('service-meta').textContent=`Phiguess v${data.version} · 游戏后端${data.backend?'在线':'离线'} · 进行中对局 ${data.matches?.length??0} 场`;
+  el('service-meta').textContent=`Phiguess v${data.version} · 游戏后端${data.backend?'在线':'离线'} · 多人房间 ${data.rooms?.length??0} 间 · 进行中对局 ${data.matches?.length??0} 场`;
   const notice=data.error||(data.notice&&[data.notice.reason,
     data.notice.startsAt&&'开始于 '+formatClock(data.notice.startsAt),
     data.notice.estimatedRecoveryAt&&'预计 '+formatClock(data.notice.estimatedRecoveryAt)+' 恢复',
@@ -125,12 +125,16 @@ function paintMetrics(data,rtt){
   );
 }
 function emptyMatches(){
-  if(status?.backend)return [h('strong',null,'没有进行中的对局'),'玩家开局后会出现在这里，每 5 秒刷新。'];
+  if(status?.backend)return [h('strong',null,matchFilter==='room'?'暂无多人房间':matchFilter==='practice'?'暂无进行中的单人对局':'暂无房间与对局')];
   if(status?.mode==='maintenance')return [h('strong',null,'维护中'),status.notice?.progressSaved?'对局进度已保存，恢复服务后玩家可以继续。':'正在保存对局进度…'];
-  return [h('strong',null,'游戏后端已停止'),'恢复服务后可查看对局。'];
+  return [h('strong',null,'游戏后端已停止'),'恢复服务后可查看房间与对局。'];
 }
 function drawMatches(){
-  const area=el('matches'),all=status?.matches??[],rows=all.filter(m=>!matchFilter||m.mode===matchFilter);
+  const area=el('matches'),rooms=status?.rooms??[];
+  const linkedMatches=new Set(rooms.map(room=>room.matchId));
+  const all=[...(status?.matches??[]).filter(match=>!linkedMatches.has(match.id)),
+    ...rooms.map(room=>({...room,id:room.matchId,room:room.code,mode:'room'}))];
+  const rows=all.filter(m=>!matchFilter||m.mode===matchFilter);
   el('match-count').textContent=String(all.length);
   for(const b of el('match-filter').querySelectorAll('button')){
     const n=b.dataset.value?all.filter(m=>m.mode===b.dataset.value).length:all.length;
@@ -166,32 +170,40 @@ function avatar(player){
   img.onerror=()=>img.replaceWith(initial);
   return h('div',{class:'avatar'},img);
 }
-function playerCard(player){
+function playerCard(player,host=false){
   const type=player.accountType==='account'?['注册','blue']:player.accountType==='guest'?['游客',undefined]:null;
   return h('li',{class:'player'},
     avatar(player),
     h('div',{class:'player-body'},
-      h('div',{class:'player-name'},h('strong',{title:player.name},player.name),type?h('span',{class:'tag','data-tone':type[1]},type[0]):null),
+      h('div',{class:'player-name'},h('strong',{title:player.name},player.name),type?h('span',{class:'tag','data-tone':type[1]},type[0]):null,
+        host?h('span',{class:'tag','data-tone':'blue'},'房主'):null),
       copyChip('UUID',player.id),
       player.ip?copyChip('IP',player.ip,ago(player.seenAt)):h('span',{class:'copy-chip muted-chip'},h('em',null,'IP'),h('code',null,'尚无请求记录'))));
 }
 function matchCard(m){
   const title=m.mode==='room'?`多人房间 ${m.room??''}`.trim():'单人挑战';
   const names=m.players.map(p=>p.name).join('、');
+  const action=m.id?{
+    kind:'MATCH / 对局',title:'强制结束这场对局？',detail:`${title}，玩家 ${names}。对局会记为中断。`,
+    path:`matches/${m.id}/interrupt`,confirm:'强制结束',
+  }:m.mode==='room'&&m.room&&m.phase==='waiting'?{
+    kind:'ROOM / 房间',title:'强制解散这个房间？',detail:`${title}，玩家 ${names}。房间将关闭，所有成员都会返回主页。`,
+    path:`rooms/${m.room}/dissolve`,confirm:'强制解散',
+  }:null;
   return h('article',{class:'match-card','data-mode':m.mode},
     h('header',{class:'match-head'},
       h('div',{class:'match-meta'},
         h('span',{class:'tag','data-tone':m.mode==='room'?'blue':undefined},m.mode==='room'?`房间 ${m.room??''}`.trim():'单人'),
+        m.visibility?h('span',{class:'tag'},m.visibility==='public'?'公开':'私密'):null,
         h('span',{class:'diff','data-d':m.difficulty},h('span',null,m.difficulty.toUpperCase())),
-        h('strong',null,`第 ${m.round} 题`),
+        m.round!=null?h('strong',null,`第 ${m.round} 题`):null,
         h('span',{class:'phase','data-phase':m.phase},phaseLabel[m.phase]??'进行中'),
-        h('span',{class:'muted'},`${m.players.length} 名玩家`)),
+        h('span',{class:'muted'},m.maxPlayers?`${m.players.length} / ${m.maxPlayers} 名玩家`:`${m.players.length} 名玩家`)),
       h('div',{class:'match-side'},
-        copyChip('对局 ID',m.id),
-        h('button',{type:'button',class:'danger',onclick:()=>ask({
-          kind:'MATCH / 对局',title:'强制结束这场对局？',detail:`${title}，玩家：${names}。对局会记为中断，无法继续。`,
-          path:`matches/${m.id}/interrupt`,body:{},danger:true,confirm:'强制结束'})},h('span',null,'强制结束')))),
-    h('ul',{class:'players',role:'list','aria-label':`${title}的玩家`},...m.players.map(playerCard)));
+        m.room?copyChip('房间码',m.room):null,
+        m.id?copyChip('对局 ID',m.id):null,
+        action?h('button',{type:'button',class:'danger',onclick:()=>ask({...action,body:{},danger:true})},h('span',null,action.confirm)):null)),
+    h('ul',{class:'players',role:'list','aria-label':`${title}的玩家`},...m.players.map(player=>playerCard(player,player.id===m.hostId))));
 }
 
 /* ---------- community ---------- */

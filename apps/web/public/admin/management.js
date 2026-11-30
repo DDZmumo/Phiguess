@@ -48,14 +48,16 @@ function collectionRow(data){
   if(manageTab==='players'){
     const path='manage/players/'+r.id;
     const identity=r.guest?'游客':'注册玩家';
-    const playerState=r.suspended?h('div',{class:'cell',role:'cell'},h('span',{class:'tag','data-tone':'pink'},identity+' · 已封禁'),
-      h('small',{class:'proposal-ban-period',title:'封禁'+formatBanUntil(r.suspended_until)},r.suspended_until?banShort(r.suspended_until)+' 解封':'永久封禁')):mTag(identity,'blue');
+    const playerState=h('div',{class:'cell',role:'cell'},
+      h('span',{class:'tag','data-tone':r.suspended?'pink':'blue'},identity+(r.suspended?' · 已封禁':'')),
+      r.suspended?h('small',{class:'proposal-ban-period',title:'封禁'+formatBanUntil(r.suspended_until)},r.suspended_until?banShort(r.suspended_until)+' 解封':'永久封禁'):null,
+      h('small',{title:r.email},r.email??'邮箱未绑定'));
     return mRow([mCell(r.name,r.id),playerState,mCell(r.games+' 场',r.sessions+' 个有效会话'),mCell(formatClock(r.created_at)),
       mActions(mButton('改名',()=>ask({kind:'PLAYER / 玩家',title:'修改玩家名',detail:r.guest?r.name+' · 游客':r.name+' · 注册玩家将使用新名字登录。',path,body:{},field:{key:'name',label:'玩家名',value:r.name,max:24},confirm:'保存'})),
         r.guest?null:mButton('重置密码',()=>ask({kind:'PLAYER / 玩家',title:'重置玩家密码',detail:r.name+' 的现有登录会话将失效。',path,body:{},
           field:{key:'password',type:'password',label:'新密码（8–128 位）',minLength:8,max:128},confirm:'重置密码'})),
         mButton(r.suspended?'解封':'封禁',()=>ask({kind:'PLAYER / 玩家',title:r.suspended?'解封玩家？':'封禁玩家？',
-          detail:r.name+(r.suspended?' 的封禁将解除。':' 的会话将失效。')+(r.guest?'游客退出后无法使用密码找回此身份。':''),
+          detail:r.name+(r.suspended?' 的封禁将解除。':' 的会话将失效，当前对局将结束。')+(r.guest?'游客退出后无法使用密码找回此身份。':''),
           path,body:{suspended:!r.suspended},danger:!r.suspended,chooseBanDuration:!r.suspended,confirm:r.suspended?'解封玩家':'封禁玩家'}),!r.suspended),
         mButton(r.guest?'删除游客':'删除玩家',()=>ask({kind:'PLAYER / 玩家',title:'删除'+(r.guest?'游客':'注册玩家')+'？',
           detail:r.name+'（'+r.id+'）。将清除身份资料、登录凭据和榜单记录。历史对局和投票保留为匿名记录，无法恢复账号。',path,body:{action:'delete',expectedName:r.name},danger:true,confirm:'确认删除'}),true))]);
@@ -104,6 +106,7 @@ function drawPlayerBans(){
       h('button',{type:'button',class:'ghost',onclick:()=>ask({kind:'PLAYER / 玩家',title:'解封玩家？',detail:`${p.name} 的封禁将解除，可以重新登录。`,
         path:'manage/players/'+p.id,body:{suspended:false},confirm:'解封玩家'})},h('span',null,'解封'))),
     copyChip('UUID',p.id),
+    p.email?copyChip('邮箱',p.email):h('small',{class:'muted'},'邮箱未绑定'),
     h('small',{class:'muted'},`${p.games} 场对局 · 创建于 ${formatClock(p.createdAt)}`))),q?'没有匹配的封禁玩家。':'当前没有被封禁的玩家。'));
 }
 function setPlayerBanView(value){

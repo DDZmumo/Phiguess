@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import {seedRegisteredPlayer} from './fixtures/registered-player';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -54,7 +55,7 @@ test('real PostgreSQL + HTTP + Socket.IO integration', {timeout:90000}, async t=
       await writeFile(resolve(fixtures,'trace.svg'),'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0H16V16H0Z" fill="#ff5500"/></svg>');
       for (let i=0;i<songs.length;i++) {
         const file=resolve(fixtures,`${i}.json`);
-        await writeFile(file,JSON.stringify({songId:songs[i],title:`Synthetic fixture ${i}`,aliases:[`test${i}`],chapter:i+1,chapterName:`Fixture chapter ${i+1}`,composer:'Fixture Composer',illustrator:'Fixture Illustrator',original:'ez.png',hints:['第一条合成提示','第二条合成提示','第三条合成提示'],version:'test-v1',assets:{ez:'ez.png',hd:'trace.svg',in:'trace.svg',at:'trace.svg'}}));
+        await writeFile(file,JSON.stringify({songId:songs[i],title:`Synthetic fixture ${i}`,aliases:[`test${i}`,`Mixed Alias ${i}`],chapter:i+1,chapterName:`Fixture chapter ${i+1}`,composer:'Fixture Composer',illustrator:'Fixture Illustrator',original:'ez.png',hints:['第一条合成提示','第二条合成提示','第三条合成提示'],version:'test-v1',assets:{ez:'ez.png',hd:'trace.svg',in:'trace.svg',at:'trace.svg'}}));
         const result=await importAssets(db,file);assert.equal(result.assets.length,4);
         if (i===0) await assert.rejects(()=>importAssets(db,file),/already published/);
       }
@@ -64,10 +65,11 @@ test('real PostgreSQL + HTTP + Socket.IO integration', {timeout:90000}, async t=
     await t.test('health, input validation, bearer authentication and catalog search',async()=>{
       assert.equal((await request('health/ready')).status,200);
       assert.equal((await request('me')).status,401);
-      assert.equal((await request('auth/guest','POST',undefined,{name:'',admin:true})).status,400);
-      alice=(await request('auth/guest','POST',undefined,{name:'Alice'})).body;
-      bob=(await request('auth/guest','POST',undefined,{name:'Bob'})).body;
-      outsider=(await request('auth/guest','POST',undefined,{name:'Outsider'})).body;
+      assert.equal((await request('auth/guest','POST',undefined,{name:'No guest'})).status,404);
+      await Promise.all(['Alice','Bob','Outsider'].map(name=>seedRegisteredPlayer(db,name)));
+      alice=(await request('auth/login','POST',undefined,{name:'Alice',password:'fixture-password'})).body;
+      bob=(await request('auth/login','POST',undefined,{name:'Bob',password:'fixture-password'})).body;
+      outsider=(await request('auth/login','POST',undefined,{name:'Outsider',password:'fixture-password'})).body;
       assert.equal((await request('me','GET',alice.token)).body.id,alice.user.id);
       assert.equal((await request('songs?q=test0')).body.length,1);
       assert.equal((await request('leaderboards?rounds=999')).status,400);
@@ -143,7 +145,9 @@ test('real PostgreSQL + HTTP + Socket.IO integration', {timeout:90000}, async t=
     });
     await t.test('third hint lowers earned-score ceiling but preserves original difficulty and settlement maximum',async()=>{
       for(const difficulty of ['hd','in','at'] as const){
-        const user=(await request('auth/guest','POST',undefined,{name:`Downgrade-${difficulty}`})).body;
+        const name=`Downgrade-${difficulty}`;
+        await seedRegisteredPlayer(db,name);
+        const user=(await request('auth/login','POST',undefined,{name,password:'fixture-password'})).body;
         const match=(await request('matches/practice','POST',user.token,{difficulty,rounds:2,roundSeconds:30,healthCapacity:0,healthEnabled:false})).body;
         await step(3100);
         assert.equal(match.difficulty,difficulty);assert.equal(match.rulesVersion,RULES_VERSION);
@@ -166,20 +170,26 @@ test('real PostgreSQL + HTTP + Socket.IO integration', {timeout:90000}, async t=
         assert.equal(performanceBadge(settled.rounds,difficulty).maximum,2*{hd:1000,in:2000,at:3000}[difficulty]);
       }
     });
-    await t.test('free text accepts normalized aliases, preserves idempotency and hides missed titles',async()=>{
-      const match=(await request('matches/practice','POST',bob.token,{difficulty:'in',rounds:1,roundSeconds:15})).body;
+    await t.test('free text ignores spaces in titles and aliases, preserves idempotency and hides missed titles',async()=>{
+      const match=(await request('matches/practice','POST',bob.token,{difficulty:'in',rounds:2,roundSeconds:15})).body;
       assert.equal((await request(`matches/${match.id}/progress`,'GET',bob.token)).body.length,0);
       await step(3100);const answerId=await answerFor(match.id,0),index=songs.indexOf(answerId);
-      const guess={requestId:randomUUID(),round:0,answer:`  TEST${index}  `};
+      const guess={requestId:randomUUID(),round:0,answer:`  ＭＩＸＥＤＡＬＩＡＳ\t${index}　`};
       const first=await request(`matches/${match.id}/guesses`,'POST',bob.token,guess);
       assert.equal(first.body.correct,true);
       assert.deepEqual((await request(`matches/${match.id}/guesses`,'POST',bob.token,guess)).body,first.body);
       const progress=(await request(`matches/${match.id}/progress`,'GET',bob.token)).body;
       assert.equal(progress[0].title,`Synthetic fixture ${index}`);
+      assert.equal(progress[0].answer_text,guess.answer.trim());
+      await step(5100);
+      const secondIndex=songs.indexOf(await answerFor(match.id,1));
+      const compactTitle=await request(`matches/${match.id}/guesses`,'POST',bob.token,{requestId:randomUUID(),round:1,answer:`Syntheticfixture${secondIndex}`});
+      assert.equal(compactTitle.body.correct,true);
       await step(5100);
       const missed=(await request('matches/practice','POST',bob.token,{difficulty:'in',rounds:1,roundSeconds:15})).body;
       await step(3100);
-      const wrong=await request(`matches/${missed.id}/guesses`,'POST',bob.token,{requestId:randomUUID(),round:0,answer:'this song does not exist'});
+      const missedIndex=songs.indexOf(await answerFor(missed.id,0));
+      const wrong=await request(`matches/${missed.id}/guesses`,'POST',bob.token,{requestId:randomUUID(),round:0,answer:`Synthetic-fixture${missedIndex}`});
       assert.equal(wrong.body.correct,false);
       assert.equal((await request(`matches/${missed.id}/progress`,'GET',bob.token)).body[0].title,null);
       const retry=await request(`matches/${missed.id}/guesses`,'POST',bob.token,{requestId:randomUUID(),round:0,answer:'another wrong answer'});assert.equal(retry.status,201);assert.equal(retry.body.correct,false);

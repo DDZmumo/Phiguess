@@ -8,7 +8,7 @@ import sharp from 'sharp';
 import {Test} from '@nestjs/testing';
 import type {INestApplication} from '@nestjs/common';
 import {AppModule,configureApp} from '../apps/server/src/app';
-import {AuthService} from '../apps/server/src/auth';
+import {seedLegacyGuest} from './fixtures/legacy-guest';
 import {GamesService} from '../apps/server/src/games';
 import {Db} from '../apps/server/src/db';
 import {migrate} from '../tools/migrate';
@@ -18,6 +18,7 @@ import {validateSvg} from '../tools/svg';
 import {retireLegacyArtworks} from '../tools/migrate-dynamic-artworks';
 import {CatalogService} from '../apps/server/src/catalog';
 import {GeneratedArtworks} from '../apps/server/src/generated-artworks';
+import {ARTWORK_PRIORITY} from '../apps/server/src/artwork-worker';
 
 test('EZ-only catalog generates paired private images, encrypted preloads and reproducible saved results',{timeout:60000},async()=>{
  const admin=new Db(),previousUrl=process.env.DATABASE_URL!,schema=`generated_${randomUUID().replaceAll('-','')}`;
@@ -37,7 +38,7 @@ test('EZ-only catalog generates paired private images, encrypted preloads and re
   const legacyKey=randomUUID()+'.svg',legacy=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');await writeFile(join(assetDirectory,legacyKey),legacy);await db.query('UPDATE artworks SET storage_key=$2,bytes=$3 WHERE id=$1',[high[0]!.id,legacyKey,legacy.length]);
   assert((await retireLegacyArtworks(db,false)).files>=1);assert.deepEqual(await readFile(join(assetDirectory,legacyKey)),legacy);
   await retireLegacyArtworks(db,true);await assert.rejects(readFile(join(assetDirectory,legacyKey)),{code:'ENOENT'});assert.deepEqual(await readFile(join(fixtures,'ez.webp')),source);
-  await boot();const auth=app!.get(AuthService),alice=await auth.createGuest('Dynamic A'),bob=await auth.createGuest('Dynamic B'),outsider=await auth.createGuest('Dynamic C');
+  await boot();const alice=await seedLegacyGuest(db,'Dynamic A'),bob=await seedLegacyGuest(db,'Dynamic B'),outsider=await seedLegacyGuest(db,'Dynamic C');
   const match=await games!.createRoom([alice.user,bob.user],{difficulty:'at',rounds:2,roundSeconds:15,healthCapacity:20});
   assert.equal((await db.query('SELECT id FROM match_artwork_recipes WHERE match_id=$1',[match.id])).rows.length,2);
   assert(match.startsAt>clock);const recipe=(await db.query('SELECT * FROM match_artwork_recipes WHERE match_id=$1 AND round=0',[match.id])).rows[0]!;
@@ -112,6 +113,32 @@ test('EZ-only catalog generates paired private images, encrypted preloads and re
    assert.equal(calls.at(-1),24);
    await games!.returnFromChallenge(buffered.id,outsider.user.id);
   }finally{releaseReserve();catalog.choose=choose;generator.prepare=prepare;}
+  // A fast Infinity lane can catch up to a queued reserve job while another lane is still behind.
+  const fast=await seedLegacyGuest(db,'Fast artwork lane'),peer=await seedLegacyGuest(db,'Slow artwork lane');
+  const sharedArt=(await choose('at',1))[0]!,promote=generator.promote.bind(generator);
+  const queued:number[]=[],priorities:number[]=[];let freeNext!:()=>void;
+  const slowNext=new Promise<void>(resolve=>freeNext=resolve);
+  catalog.choose=async()=>Array.from({length:25},()=>sharedArt);
+  generator.prepare=async(_id,round)=>{queued.push(round);if(round===10)await slowNext;};
+  generator.promote=(id,round,priority)=>{if(round===10)priorities.push(priority);promote(id,round,priority);};
+  try{
+   const infinity=await games!.createRoom([fast.user,peer.user],{difficulty:'at',rounds:0,roundSeconds:15,healthCapacity:0,matchSeconds:120});
+   for(let round=0;round<10;round++){
+    const active=await games!.snapshot(infinity.id,fast.user.id);assert.equal(active.round,round);
+    clock=active.startsAt+1;
+    await games!.guess(infinity.id,fast.user.id,{round,requestId:randomUUID(),answer:sharedArt.title});
+    const revealed=await games!.snapshot(infinity.id,fast.user.id);assert.equal(revealed.status,'reveal');
+    clock=revealed.nextAt+1;await games!.tick();
+   }
+   assert.equal((await games!.snapshot(infinity.id,fast.user.id)).round,9);
+   assert.equal(queued.filter(round=>round===10).length,1);
+   assert.deepEqual(priorities,[ARTWORK_PRIORITY.next,ARTWORK_PRIORITY.visible]);
+   freeNext();await new Promise<void>(resolve=>setImmediate(resolve));await games!.tick();
+   const advanced=await games!.snapshot(infinity.id,fast.user.id);
+   assert.equal(advanced.round,10);assert.equal(advanced.deadline-advanced.startsAt,15000);
+   assert.notEqual((await games!.snapshot(infinity.id,peer.user.id)).round,10);
+   await games!.interruptMatch(infinity.id);
+  }finally{freeNext();catalog.choose=choose;generator.prepare=prepare;generator.promote=promote;}
   const created=await fetch(base+'/api/matches/practice',{method:'POST',headers:{Authorization:`Bearer ${outsider.token}`,'Content-Type':'application/json','X-Artwork-Ready':'1'},body:JSON.stringify({difficulty:'hd',rounds:1,roundSeconds:15,healthCapacity:0})});
   assert.equal(created.status,201);const waiting=await created.json() as {id:string;awaitingReady:boolean};assert.equal(waiting.awaitingReady,true);
   const initial=await request(`matches/${waiting.id}/rounds/0/image`,outsider.token);assert.equal(initial.status,200);validateSvg(Buffer.from(await initial.arrayBuffer()));

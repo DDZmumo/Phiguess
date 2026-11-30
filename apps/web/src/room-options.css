@@ -79,7 +79,7 @@
 @media(prefers-reduced-motion:reduce){.room-lobby .room-player>.room-player-admin{transform:none;transition:none}}
 @media(prefers-reduced-motion:reduce){.room-lobby .room-player>*{transition:none}}
 .room-lobby .room-player strong{display:block;max-width:100%;font-size:16px;line-height:1.4;font-weight:400;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.room-lobby .room-player-identity strong{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.25}
+.room-lobby .room-player-identity strong{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;font-family:var(--player-id-font);line-height:1.25}
 .room-lobby .room-player small{display:flex;align-items:center;gap:8px;margin-top:5px;font:400 9px/1.3 Saira,Interface,'Microsoft YaHei',sans-serif;letter-spacing:.5px;color:#8799ad;white-space:nowrap}
 .room-player small>em{font:400 9px/1.2 Interface,'Microsoft YaHei',sans-serif;letter-spacing:0;color:#b9e5ff;border:1px solid #84d4ff55;padding:1px 4px}
 .room-lobby .ready-status{display:flex;align-items:center;justify-content:flex-end;gap:4px;flex:none;font-size:10px;color:#74879b;white-space:nowrap}

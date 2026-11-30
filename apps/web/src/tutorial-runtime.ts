@@ -1,5 +1,5 @@
 import {correctHealthGain,timeoutHealthCost,DOWNGRADE_HINT_LABEL,RULES_VERSION,type MatchView,type MatchResultView,type ResultRoundView,type GameOptions} from '../../../packages/contracts/src';
-import {scoreAnswer} from '../../../packages/game-core/src';
+import {normalizeAnswer,scoreAnswer} from '../../../packages/game-core/src';
 import type {PlayRuntime} from './runtime-types';
 import type {Preferences,Session} from './store';
 import type {Hint} from './api';
@@ -34,7 +34,8 @@ export class TutorialRuntime implements PlayRuntime {
  private results=new Map<string,MatchResultView>();private seen=new Map<string,unknown>();
  private resultReveals=new Set<number>();
  private mediaCache=new TutorialMedia();
- originalImages=new OriginalImages(`tutorial:${++tutorialImageScope}`,(_id,round)=>tutorialSongs[round]!.images.original);
+ originalImages=new OriginalImages(`tutorial:${++tutorialImageScope}`,(_id,round)=>tutorialSongs[round]!.images.original,
+  undefined,undefined,(path,init)=>this.mediaCache.load(String(path),init?.signal,init?.cache==='reload'));
  resultId='tutorial-hd';private published=false;
  constructor(private exit:()=>void,checkpoint?:unknown,private options:{skipHoverLesson?:boolean}={}){
   const saved=parseTutorialCheckpoint(checkpoint);if(!saved)return;
@@ -69,8 +70,8 @@ export class TutorialRuntime implements PlayRuntime {
   seen:[...this.seen].slice(-64),revealedRounds:this.revealedRounds,answerCorrection:this.completed?this.answerCorrection??null:null,
  });
  private isCorrectAnswer(answer:string){
-  const normalized=answer.normalize('NFKC').replace(/\s+/g,'').toLowerCase();
-  return [this.song().title,...this.song().aliases].some(alias=>alias.normalize('NFKC').replace(/\s+/g,'').toLowerCase()===normalized);
+  const normalized=normalizeAnswer(answer);
+  return normalized!==''&&[this.song().title,...this.song().aliases].some(alias=>normalizeAnswer(alias)===normalized);
  }
  prepareAnswer=(answer:string,round:number,update:(value:string)=>void,signal:AbortSignal,reduce=false):Promise<string>=>{
   if(signal.aborted)return Promise.reject(new DOMException('Aborted','AbortError'));

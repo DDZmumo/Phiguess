@@ -4,9 +4,9 @@ import {sharedOriginalCache} from './original-image-cache';
 import {sharedQuestionCache} from './question-image-cache';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { normalizeChallengeSettings, INFINITY_ROUNDS } from '../../../packages/contracts/src';
+import { normalizeChallengeSettings, INFINITY_ROUNDS, type PlayerIdentity } from '../../../packages/contracts/src';
 
-export interface Session { token: string; expiresAt: string; user: {id:string;name:string;avatarUrl?:string|null;accountType?:'guest'|'account'} }
+export interface Session { token: string; expiresAt: string; user: PlayerIdentity }
 export interface Preferences { mobileEdgePadding?:number; artworkScopes?:import('../../../packages/contracts/src').ArtworkScope[]; skipDifficultyTransition?:boolean; motion:boolean; musicVolume?:number; sound:boolean; volume:number; brightness:number; difficulty:'ez'|'hd'|'in'|'at'; rounds:number; roundSeconds:number; healthEnabled?:boolean;healthCapacity?:0|20|50 }
 interface State {
   session:Session|null; preferences:Preferences; matchId:string|null; roomCode:string|null;roomEpoch:number;

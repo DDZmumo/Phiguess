@@ -5,7 +5,9 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const base='http://127.0.0.1:3000/api/';let token;
 async function api(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:body?JSON.stringify(body):undefined});if(!r.ok)throw Error(`${path}: ${r.status}`);return r.json();}
 for(let i=0;i<60;i++){try{await api('health/ready');break;}catch{await sleep(500);}}
-const guest=await api('auth/guest',{name:'停留时间验证'});token=guest.token;
+const name=process.env.PHIGUESS_VERIFY_PLAYER,password=process.env.PHIGUESS_VERIFY_PASSWORD;
+assert(name&&password,'Set PHIGUESS_VERIFY_PLAYER and PHIGUESS_VERIFY_PASSWORD for the local verification account');
+const session=await api('auth/login',{name,password});token=session.token;
 const db=new Db();
 try{for(const mode of ['correct','timeout']){
  const match=await api('matches/practice',{difficulty:'ez',rounds:1,roundSeconds:15});

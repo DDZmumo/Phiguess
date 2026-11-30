@@ -9,7 +9,7 @@ import {Test} from '@nestjs/testing';
 import type {INestApplication} from '@nestjs/common';
 import {AppModule,configureApp} from '../apps/server/src/app';
 import {Db} from '../apps/server/src/db';
-import {AuthService} from '../apps/server/src/auth';
+import {seedLegacyGuest} from './fixtures/legacy-guest';
 import {GamesService} from '../apps/server/src/games';
 import {migrate} from '../tools/migrate';
 import {GameOptions} from '../packages/contracts/src';
@@ -35,8 +35,8 @@ test('encrypted next artwork is reusable only after opening the round',{timeout:
     }
     const module=await Test.createTestingModule({imports:[AppModule]}).compile();
     app=module.createNestApplication({logger:false,bodyParser:false});configureApp(app);await app.listen(0,'127.0.0.1');
-    const games=app.get(GamesService),auth=app.get(AuthService),base=await app.getUrl();
-    const user=await auth.createGuest('Preload player'),outsider=await auth.createGuest('Preload outsider');
+    const games=app.get(GamesService),base=await app.getUrl();
+    const user=await seedLegacyGuest(db,'Preload player'),outsider=await seedLegacyGuest(db,'Preload outsider');
     const m=await games.createSolo(user.user,GameOptions.parse({difficulty:'hd',rounds:2,roundSeconds:30,healthCapacity:0}));
     const path=`/api/matches/${m.id}/rounds/1/preload`,headers={Authorization:`Bearer ${user.token}`};
     assert.equal((await fetch(base+path,{headers})).status,403);

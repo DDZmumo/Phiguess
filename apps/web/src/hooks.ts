@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
-import type { Ack, MatchView, RoomChatEvent, RoomChatMessage, RoomView,RoomRemovalNotice } from '../../../packages/contracts/src';
+import type { Ack, MatchView, RoomBanNotice, RoomChatEvent, RoomChatMessage, RoomView,RoomRemovalNotice } from '../../../packages/contracts/src';
 import { api, ApiError, errorMessage } from './api';
 import { useStore } from './store';
 import {usePlayApi,usePlayRuntime,usePlaySession} from './play-runtime';
-import {returnAfterRoomRemoval} from './room-removal';
+import {returnAfterPlayerBan,returnAfterRoomBan,returnAfterRoomRemoval} from './room-removal';
 
 export function go(path:string) {window.location.hash=path;}
 export function useRoute() {
@@ -44,6 +44,12 @@ export function useLive<T extends MatchView|RoomView>(kind:'match'|'room',id:str
     });
     socket.on('room:removed',(notice:RoomRemovalNotice)=>{
       if(alive&&useStore.getState().session?.token===token&&((kind==='room'&&id===notice.code)||(kind==='match'&&id===notice.matchId)))returnAfterRoomRemoval(notice.reason,notice.matchId,notice.code,roomEpoch);
+    });
+    socket.on('player:banned',()=>{
+      if(alive&&useStore.getState().session?.token===token)returnAfterPlayerBan();
+    });
+    socket.on('room:player-banned',(notice:RoomBanNotice)=>{
+      if(alive&&useStore.getState().session?.token===token&&((kind==='room'&&id===notice.code)||(kind==='match'&&id===notice.matchId)))returnAfterRoomBan(notice,roomEpoch);
     });
     socket.on('connect',()=>{
       setConnected(true);

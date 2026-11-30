@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, GoneException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, GoneException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { createCipheriv, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -6,25 +6,29 @@ import { deserialize, serialize } from 'node:v8';
 import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { configuration } from './config';
-import type { GameOptions, GuessingActivity, GuessInput, InfinityLeaderboardOptions, MatchView, NoiseHitInput, ResultRoundView, RoomOptions, RoomPerformanceView } from '../../../packages/contracts/src';
+import type { GameOptions, GuessingActivity, GuessInput, GuessOutcome, InfinityLeaderboardOptions, MatchView, NoiseHitInput, ResultRoundView, RoomOptions, RoomPerformanceView } from '../../../packages/contracts/src';
 import { correctHealthGain, DOWNGRADE_HINT_LABEL, INFINITY_ROUNDS, resolveHealthCapacity, timeoutHealthCost, RULES_VERSION,ROOM_RULES_VERSION,ROOM_LOADING_TIMEOUT_MS,ROOM_LOADING_FORCE_START_MS,type RoomRemovalNotice } from '../../../packages/contracts/src';
-import { scoreAnswer, SerialQueue } from '../../../packages/game-core/src';
+import { normalizeAnswer, scoreAnswer, SerialQueue } from '../../../packages/game-core/src';
 import type { User } from './auth';
 import { Artwork, CatalogService } from './catalog';
 import { Db,type Sql } from './db';
 import { Events } from './events';
 import {withReferencePlayer,type LeaderboardEntry} from './leaderboard-reference';
 import {GeneratedArtworks,type ServedArtwork} from './generated-artworks';
+import {ARTWORK_PRIORITY} from './artwork-worker';
 import {nonMainHint} from './version-hints';
 import type { RestartRoom } from './rooms';
 import {ezCdnEnabled,publishEncryptedEz,publishEz} from './ez-cdn';
 import {originalCdnUrl} from './original-cdn';
+import {GAME_ADMINS} from './game-admins';
+import {emailDeadlineSql,requireEmailForPlay} from './email-verification';
 const compressArtwork=promisify(gzip);
 const SOLO_LOADING_TIMEOUT_MS=90_000;
 const ROUND_START_DELAY_MS=3000;
 
 interface Match {
   rulesVersion:string;
+  godModePlayers?:Set<string>;
   master?:Match;
   lanes?:Map<string,Match>;
   skipped?:Set<string>;
@@ -49,8 +53,8 @@ interface Match {
   removedUsers?:Map<string,RoomRemovalNotice['reason']>;
   preparedRounds?:Set<number>;
   filling?:boolean;
-  preparedNext?:{round:number;ready:boolean;failures:number;retryAt:number};
 }
+interface RoundPreparation{priority:number;failures:number;retryAt:number;pending?:Promise<void>}
 interface LifeState{dead:boolean;survivalMs:number;aliveSince:number|null}
 interface RestartCheckpoint {
   format:1;
@@ -60,7 +64,7 @@ interface RestartCheckpoint {
 }
 
 function copyForRestart(match:Match,master?:Match):Match {
-  const copy:Match={...match,master,lanes:undefined,preloadedImage:undefined,preparedNext:undefined,filling:false};
+  const copy:Match={...match,master,lanes:undefined,preloadedImage:undefined,filling:false};
   if(match.lanes)copy.lanes=new Map([...match.lanes].map(([id,lane])=>[id,copyForRestart(lane,copy)]));
   return copy;
 }
@@ -80,11 +84,15 @@ function shiftMatchClock(match:Match,shift:number){
 export class GamesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(GamesService.name);
   private readonly matches = new Map<string, Match>();
+  private readonly playerSuspensions = new Map<string, Date|null>();
+  private readonly artworkPreparations=new WeakMap<Match,Map<number,RoundPreparation>>();
   private readonly queue = new SerialQueue();
   private timer?: NodeJS.Timeout;
   private ticking = false;
   private restartCheckpoint?:Buffer;
-  constructor(private readonly db: Db, private readonly catalog: CatalogService, private readonly events: Events,private readonly generated:GeneratedArtworks=new GeneratedArtworks(db)) {}
+  constructor(private readonly db: Db, private readonly catalog: CatalogService, private readonly events: Events,
+    private readonly generated:GeneratedArtworks=new GeneratedArtworks(db),
+    @Optional() @Inject(GAME_ADMINS) private readonly gameAdmins:ReadonlySet<string>=new Set()) {}
   async onModuleInit() {
     // This application is deliberately single-instance. Never run two replicas.
     await rm(this.restartPath()+'.tmp',{force:true});
@@ -130,6 +138,25 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
       const match=this.matches.get(id);
       if(!match||match.status==='finished')throw new NotFoundException('这场对局已经结束');
       await this.finishRoom(match,Date.now(),'interrupted');
+    });
+  }
+
+  setPlayerSuspension(userId:string,until:Date|null|false){
+    if(until===false)this.playerSuspensions.delete(userId);
+    else this.playerSuspensions.set(userId,until);
+  }
+  assertPlayerNotSuspended(userId:string){
+    const until=this.playerSuspensions.get(userId);
+    if(until===undefined)return;
+    if(until&&until.getTime()<=Date.now()){this.playerSuspensions.delete(userId);return;}
+    throw new ForbiddenException('账号已被封禁。');
+  }
+  interruptPlayerMatches(userId:string){
+    return this.queue.run(async()=>{
+      const now=Date.now();
+      for(const match of this.matches.values()){
+        if(match.status!=='finished'&&match.users.some(player=>player.id===userId))await this.finishRoom(match,now,'interrupted');
+      }
     });
   }
 
@@ -203,35 +230,49 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
     if(active>=limit)throw new ServiceUnavailableException({message:'Active match limit reached',code:'ACTIVE_MATCH_LIMIT',limit});
   }
   async createSolo(user: User, options: GameOptions,waitForReady=false) {
+    requireEmailForPlay(user);
     const match=await this.queue.run(async () => {
       const active = [...this.matches.values()].find(m => ['playing','reveal'].includes(m.status) && m.users.some(u => u.id === user.id));
       if (active) throw new ConflictException({ message: 'Already in an active match', matchId: active.id });
       this.assertMatchCapacity();
-      return this.create('practice',[user],options,await this.catalog.choose(options.difficulty,options.rounds,options.artworkScopes),waitForReady);
+      const artworks=await this.catalog.choose(options.difficulty,options.rounds,options.artworkScopes);
+      this.assertPlayerNotSuspended(user.id);
+      return this.create('practice',[user],options,artworks,waitForReady);
     });
     match.awaitingReady=waitForReady;return this.startPrepared(match);
   }
   async createRoom(users: User[], options: RoomOptions,waitForReady=false,roomCode?:string) {
     const match=await this.queue.run(async () => {
+      const roster=await this.db.query(`SELECT 1 FROM users
+        WHERE id=ANY($1::uuid[]) AND password_hash IS NOT NULL AND email IS NULL
+          AND ${emailDeadlineSql}<=statement_timestamp() LIMIT 1`,[users.map(user=>user.id)]);
+      if(roster.rows.length)throw new ForbiddenException({code:'ROOM_EMAIL_BIND_REQUIRED',message:'房间里有玩家需要先绑定邮箱。'});
       if ([...this.matches.values()].some(m => ['playing','reveal'].includes(m.status) && users.some(u => m.users.some(p => p.id === u.id)))) throw new ConflictException('A player is already in an active match');
       this.assertMatchCapacity();
-      return this.create('room', users, options, await this.catalog.choose(options.difficulty, options.rounds,options.artworkScopes),waitForReady);
+      const artworks=await this.catalog.choose(options.difficulty,options.rounds,options.artworkScopes);
+      for(const user of users)this.assertPlayerNotSuspended(user.id);
+      return this.create('room',users,options,artworks,waitForReady);
     });
     match.roomCode=roomCode;if(waitForReady)match.readyUsers=new Set();
     await this.startPrepared(match);
+    if(match.status!=='playing')throw new ConflictException('Match preparation was cancelled');
     if(waitForReady)match.loadingDeadlineAt=Date.now()+ROOM_LOADING_TIMEOUT_MS;
     if(match.options.rounds===INFINITY_ROUNDS)this.createLanes(match);
-    if(!waitForReady)await this.startRoomClock(match,match.startsAt);
+    if(!waitForReady)await this.queue.run(async()=>{
+      if(match.status!=='playing')throw new ConflictException('Match preparation was cancelled');
+      await this.startRoomClock(match,match.startsAt);
+    });
     return this.view(match);
   }
   private async startPrepared(m:Match){
     try{
       await this.generated.createSession(m.id);
+      if(m.status!=='playing')throw new ConflictException('Match preparation was cancelled');
       if(m.preparing){
         m.preparedRounds=new Set();
         for(let round=0;round<Math.min(10,m.artworks.length);round++){
           if(m.status!=='playing')throw new ConflictException('Match preparation was cancelled');
-          await this.generated.prepare(m.id,round,m.artworks[round]!,0);
+          await this.generated.prepare(m.id,round,m.artworks[round]!,ARTWORK_PRIORITY.visible);
           m.preparedRounds.add(round);
         }
         await this.queue.run(async()=>{
@@ -249,28 +290,55 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
     }
     this.warmNext(m);return this.view(m);
   }
+  private prepareArtwork(match:Match,round:number,priority:number):RoundPreparation|undefined{
+    const artwork=match.artworks[round];
+    if(!artwork||!this.generated.isGenerated(artwork)||match.preparedRounds?.has(round))return;
+    let rounds=this.artworkPreparations.get(match);
+    if(!rounds){rounds=new Map();this.artworkPreparations.set(match,rounds);}
+    let state=rounds.get(round);
+    if(!state){state={priority,failures:0,retryAt:0};rounds.set(round,state);}
+    if(priority<state.priority){
+      state.priority=priority;
+      if(state.pending)this.generated.promote(match.id,round,priority);
+    }
+    if(state.pending||state.failures>=3||Date.now()<state.retryAt)return state;
+    const preparation=state;
+    preparation.pending=this.generated.prepare(match.id,round,artwork,preparation.priority).then(()=>{
+      (match.preparedRounds??=new Set()).add(round);
+      rounds.delete(round);
+    }).catch(()=>{
+      preparation.failures++;preparation.retryAt=Date.now()+1000;
+      this.logger.warn('Artwork reserve preparation failed; retry scheduled');
+    }).finally(()=>{preparation.pending=undefined;});
+    return preparation;
+  }
   private warmNext(m:Match){
-    if(m.preparing||!['playing','reveal'].includes(m.status))return;
-    if(m.master)this.extendRoomArtworks(m,m.round+19);
-    const round=m.round+1,art=m.artworks[round];
-    if(art&&(!this.generated.isGenerated(art)||m.preparedRounds?.has(round)))m.preparedNext={round,ready:true,failures:0,retryAt:0};
-    if(m.filling)return;
-    const old=m.preparedNext;
-    if(old&&!old.ready&&(old.failures>=3||Date.now()<old.retryAt))return;
-    m.filling=true;
-    void (async()=>{
-      // Current question counts toward the twenty-question reserve.
-      while(['playing','reveal'].includes(m.status)){
-        const end=Math.min(m.artworks.length,m.round+20);
-        let next=m.round+1;
-        while(next<end&&m.preparedRounds?.has(next))next++;
-        if(next>=end)break;
-        const state={round:next,ready:false,failures:old?.round===next?old.failures:0,retryAt:0};
-        if(next===m.round+1)m.preparedNext=state;
-        try{await this.generated.prepare(m.id,next,m.artworks[next]!,1);(m.preparedRounds??=new Set()).add(next);state.ready=true;if(next===m.round+1)m.preparedNext=state;}
-        catch{state.failures++;state.retryAt=Date.now()+1000;m.preparedNext=state;this.logger.warn('Artwork reserve preparation failed; retry scheduled');break;}
-      }
-    })().finally(()=>{m.filling=false;});
+    const shared=m.master??m;
+    if(shared.preparing||shared.status==='finished'||!['playing','reveal'].includes(m.status))return;
+    if(m.master)this.extendRoomArtworks(m,m.round+1);
+    if(!m.awaitingReady){
+      const priority=m.status==='reveal'&&Date.now()>=m.nextAt?ARTWORK_PRIORITY.visible:ARTWORK_PRIORITY.next;
+      this.prepareArtwork(shared,m.round+1,priority);
+    }
+    // The lanes share a deck, so only one task should fill the room's background reserve.
+    if(shared.filling)return;
+    shared.filling=true;
+    void this.fillArtworkReserve(shared).finally(()=>{shared.filling=false;});
+  }
+  private async fillArtworkReserve(shared:Match){
+    while(['playing','reveal'].includes(shared.status)){
+      const rounds=shared.lanes?.size?Array.from(shared.lanes.values(),lane=>lane.round):[shared.round];
+      const target=Math.max(...rounds)+20;
+      this.extendRoomArtworks(shared,target-1);
+      const end=Math.min(shared.artworks.length,target);
+      let next=Math.min(...rounds)+1;
+      while(next<end&&(shared.preparedRounds?.has(next)||!this.generated.isGenerated(shared.artworks[next]!)))next++;
+      if(next>=end)return;
+      const pending=this.prepareArtwork(shared,next,ARTWORK_PRIORITY.reserve)?.pending;
+      if(!pending)return;
+      await pending;
+      if(!shared.preparedRounds?.has(next))return;
+    }
   }
   async ready(id:string,userId:string){
     return this.queue.run(async()=>{
@@ -367,7 +435,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
   }
   private createLanes(match:Match){
     match.initialArtworks??=[...match.artworks];match.preparedRounds??=new Set();
-    match.lanes=new Map(match.users.map(user=>[user.id,{...match,master:match,lanes:undefined,users:[user],answered:new Set<string>(),wrongAttempts:new Map<string,number>(),skipped:new Set<string>(),filling:false,preparedNext:undefined,preloadedImage:undefined,currentImageKey:undefined}]));
+    match.lanes=new Map(match.users.map(user=>[user.id,{...match,master:match,lanes:undefined,users:[user],answered:new Set<string>(),wrongAttempts:new Map<string,number>(),skipped:new Set<string>(),filling:false,preloadedImage:undefined,currentImageKey:undefined}]));
   }
   private broadcast(match:Match){
     const shared=match.master??match;
@@ -462,8 +530,16 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
       }else{restored.skipped=new Set(personal.filter(row=>row.round===restored.round&&row.skipped).map(row=>row.user_id));for(const userId of restored.skipped)restored.answered.add(userId);}
     }
   }
-  snapshot(id: string, userId: string) {
-    return this.queue.run(async () => { await this.restoreFinished(id,userId);const m = this.require(id,userId); await this.advance(m,Date.now()); return this.view(this.require(id,userId)); });
+  private godMode(match:Match,userId:string){
+    return this.gameAdmins.has(userId)&&(match.master??match).godModePlayers?.has(userId)===true;
+  }
+  snapshot(id:string,userId:string){
+    return this.queue.run(async()=>{
+      await this.restoreFinished(id,userId);
+      await this.advance(this.require(id,userId),Date.now());
+      const match=this.require(id,userId),view=this.view(match);
+      return (view.status==='playing'||view.status==='reveal')&&this.godMode(match,userId)?{...view,godMode:true as const}:view;
+    });
   }
   async originalImage(id: string, round: number, userId: string) {
     const row=(await this.db.query(`SELECT a.original_preview_key AS key FROM match_rounds r
@@ -493,7 +569,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
       if(!m.preloadedImage){
         const art=m.artworks[round]!;
         const key=randomBytes(32),nonce=randomBytes(12);
-        const body=this.generated.render(id,round,art,art.difficulty,1).then(image=>{
+        const body=this.generated.render(id,round,art,art.difficulty,ARTWORK_PRIORITY.next).then(image=>{
           if(image.body)return image.body;
           if(!/^[a-f0-9-]{36}\.(svg|webp)$/.test(image.key))throw new ServiceUnavailableException('Invalid asset key');
           return readFile(join(configuration().ASSET_DIR,image.key));
@@ -518,7 +594,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
   }
   guess(id: string, userId: string, input: GuessInput) {
     const receivedAt = Date.now();
-    return this.queue.run(async () => {
+    return this.queue.run(async ():Promise<GuessOutcome> => {
       const m = this.require(id,userId);
       // A retry returns its original outcome, even after the round has advanced.
       const old = (await this.db.query('SELECT match_id,round,song_id,answer_text,correct,score,elapsed_ms FROM guesses WHERE user_id=$1 AND request_id=$2', [userId,input.requestId])).rows[0];
@@ -531,11 +607,18 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
       if (m.preparing||m.awaitingReady||m.status !== 'playing' || input.round !== m.round || receivedAt < m.startsAt || receivedAt >= m.deadline) throw new ConflictException('Round is not accepting answers');
       if (m.answered.has(userId)) throw new ConflictException('This round is already solved');
       if(m.mode!=='room'&&m.options.healthCapacity&&m.health.get(userId)===0)throw new ConflictException('No health remaining');
+      if(input.answer==='//god'){
+        if(!this.gameAdmins.has(userId))throw new ForbiddenException({code:'GOD_MODE_FORBIDDEN',message:'当前玩家没有上帝模式权限。'});
+        ((m.master??m).godModePlayers??=new Set()).add(userId);
+        return {correct:false,score:0,elapsedMs:0,command:'god'};
+      }
       if (input.songId && !(await this.db.query('SELECT id FROM songs WHERE id=$1 AND enabled', [input.songId])).rows[0]) throw new BadRequestException('Unknown song');
       const elapsedMs = receivedAt - m.startsAt;
       const artwork=m.artworks[m.round]!;
-      const normalize=(s:string)=>s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
-      const correct = input.answer !== undefined ? [artwork.title,...artwork.aliases].some(s=>normalize(s)===normalize(input.answer!)) : input.songId === artwork.song_id;
+      const answer=input.answer===undefined?undefined:normalizeAnswer(input.answer);
+      const correct = this.godMode(m,userId)||(answer !== undefined
+        ? answer!==''&&[artwork.title,...artwork.aliases].some(title=>normalizeAnswer(title)===answer)
+        : input.songId===artwork.song_id);
       const capacity=m.options.healthCapacity??0;
       const hintSummary=correct?(await this.db.query("SELECT count(*)::int AS count,COALESCE(bool_or(kind='downgrade'),false) AS downgraded FROM revealed_hints WHERE match_id=$1 AND round=$2 AND user_id=$3",[id,m.round,userId])).rows[0]!:{count:0,downgraded:false};
       const hintCount=hintSummary.count;
@@ -718,22 +801,20 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
         await this.db.query("UPDATE matches SET status='finished',finished_at=now() WHERE id=$1 AND status='active'",[m.id]);m.status='finished';m.touchedAt=now;
       }else{
         const following=m.artworks[m.round+1]!;
-        if(this.generated.isGenerated(following)){
+        if(this.generated.isGenerated(following)&&!shared.preparedRounds?.has(m.round+1)){
           this.warmNext(m);
-          if(!m.preparedNext?.ready){
-            if((m.preparedNext?.failures??0)>=3){
-              if(m.mode==='room'){await this.finishRoom(m,now,'interrupted');return;}
-              await this.db.query("UPDATE matches SET status='interrupted',finished_at=now() WHERE id=$1 AND status='active'",[m.id]);m.status='finished';m.touchedAt=now;this.broadcast(m);
-            }
-            return;
+          if((this.artworkPreparations.get(shared)?.get(m.round+1)?.failures??0)>=3){
+            if(m.mode==='room'){await this.finishRoom(m,now,'interrupted');return;}
+            await this.db.query("UPDATE matches SET status='interrupted',finished_at=now() WHERE id=$1 AND status='active'",[m.id]);m.status='finished';m.touchedAt=now;this.broadcast(m);
           }
+          return;
         }
         const next=m.round+1,startsAt=now,deadline=startsAt+m.options.roundSeconds*1000;
         await this.db.transaction(async sql=>{
           await sql.query('INSERT INTO match_rounds(match_id,round,artwork_id,starts_at,deadline) VALUES($1,$2,$3,$4,$5)'+(m.mode==='room'?' ON CONFLICT(match_id,round) DO NOTHING':''),[m.id,next,m.artworks[next]!.id,new Date(startsAt),new Date(deadline)]);
           if(m.mode==='room')for(const user of m.users)await sql.query('INSERT INTO match_player_rounds(match_id,round,user_id,starts_at,deadline) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[m.id,next,user.id,new Date(startsAt),new Date(deadline)]);
         });
-        Object.assign(m,{round:next,startsAt,deadline,nextAt:0,status:'playing',answered:new Set(),wrongAttempts:new Map(),skipped:new Set(),touchedAt:now,currentImageKey:m.preloadedImage?.round===next?m.preloadedImage.key:undefined,preloadedImage:undefined,preparedNext:undefined});this.warmNext(m);
+        Object.assign(m,{round:next,startsAt,deadline,nextAt:0,status:'playing',answered:new Set(),wrongAttempts:new Map(),skipped:new Set(),touchedAt:now,currentImageKey:m.preloadedImage?.round===next?m.preloadedImage.key:undefined,preloadedImage:undefined});this.warmNext(m);
       }
       this.broadcast(m);
     }

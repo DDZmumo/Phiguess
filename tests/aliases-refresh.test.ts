@@ -5,7 +5,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {Db} from '../apps/server/src/db';
-import {AuthService} from '../apps/server/src/auth';
+import {seedLegacyGuest} from './fixtures/legacy-guest';
 import {CatalogService} from '../apps/server/src/catalog';
 import {GamesService} from '../apps/server/src/games';
 import {Events} from '../apps/server/src/events';
@@ -38,10 +38,10 @@ test('automatic aliases publish without restarting or changing existing games',{
   for(const difficulty of ['hd','in'])await db.query('INSERT INTO artworks(id,song_id,version,difficulty,storage_key,mime,bytes) VALUES($1,$2,$3,$4,$5,$6,1)',[randomUUID(),song,'alias-fixture',difficulty,randomUUID()+'.svg','image/svg+xml']);
   await t.test('old solo games, infinite room cycles and new games use their own alias snapshots',async()=>{
    await applyAliasSnapshot(db,old,metadata,options);
-   const auth=new AuthService(db),catalog=new CatalogService(db),games=new GamesService(db,catalog,new Events()),library=new LibraryService(db),realNow=Date.now;
+   const catalog=new CatalogService(db),games=new GamesService(db,catalog,new Events()),library=new LibraryService(db),realNow=Date.now;
    let clock=realNow();Date.now=()=>clock;
    try{
-    const users=await Promise.all(Array.from({length:6},(_,i)=>auth.createGuest('Alias player '+i)));
+    const users=await Promise.all(Array.from({length:6},(_,i)=>seedLegacyGuest(db,'Alias player '+i)));
     const soloOptions=GameOptions.parse({difficulty:'hd',rounds:1,healthCapacity:0}),roomOptions=RoomOptions.parse({difficulty:'in',rounds:0,matchSeconds:120});
     const solo=await games.createSolo(users[0]!.user,soloOptions),room=await games.createRoom([users[1]!.user,users[2]!.user],roomOptions);
     await applyAliasSnapshot(db,latest,metadata,options);

@@ -1,0 +1,12 @@
+[Unit]
+Description=Phiguess Alibaba Direct Mail TLS proxy
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=30s smtpdm.aliyun.com:465
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

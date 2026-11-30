@@ -6,7 +6,7 @@ import {Test} from '@nestjs/testing';
 import type {INestApplication} from '@nestjs/common';
 import {AppModule,configureApp} from '../apps/server/src/app';
 import {Db} from '../apps/server/src/db';
-import {AuthService} from '../apps/server/src/auth';
+import {seedLegacyGuest} from './fixtures/legacy-guest';
 import {GamesService} from '../apps/server/src/games';
 import {migrate} from '../tools/migrate';
 import {GameOptions,resolveHealthCapacity,type MatchView} from '../packages/contracts/src';
@@ -23,10 +23,10 @@ test('health rules with PostgreSQL persistence and HTTP validation',{timeout:600
    for(const difficulty of ['ez','hd','in','at']){const artwork=randomUUID();await db.query('INSERT INTO artworks(id,song_id,version,difficulty,storage_key,mime,bytes) VALUES($1,$2,$3,$4,$5,$6,1)',[artwork,song,'health-fixture',difficulty,`${artwork}.svg`,'image/svg+xml']);}
   }
   const module=await Test.createTestingModule({imports:[AppModule]}).compile();app=module.createNestApplication({logger:false,bodyParser:false});configureApp(app);await app.listen(0,'127.0.0.1');
-  const games=app.get(GamesService),auth=app.get(AuthService),base=await app.getUrl();
+  const games=app.get(GamesService),base=await app.getUrl();
   const hp=(m:MatchView)=>m.players[0]!.health;
   async function begin(capacity:0|20|50=20,rounds=1,difficulty:'ez'|'hd'|'in'|'at'='hd'){
-   const session=await auth.createGuest('HP fixture');const m=await games.createSolo(session.user,{difficulty,rounds,roundSeconds:30,healthCapacity:capacity});clock=m.startsAt+1;return {session,m};
+   const session=await seedLegacyGuest(db,'HP fixture');const m=await games.createSolo(session.user,{difficulty,rounds,roundSeconds:30,healthCapacity:capacity});clock=m.startsAt+1;return {session,m};
   }
   const wrong=(id:string,user:string,round=0,requestId=randomUUID())=>games.guess(id,user,{round,requestId,answer:'definitely wrong'});
   async function correct(id:string,user:string,round=0){const song=(await db.query('SELECT a.song_id FROM match_rounds r JOIN artworks a ON a.id=r.artwork_id WHERE r.match_id=$1 AND r.round=$2',[id,round])).rows[0]!.song_id;return games.guess(id,user,{round,requestId:randomUUID(),songId:song});}
@@ -114,7 +114,7 @@ test('health rules with PostgreSQL persistence and HTTP validation',{timeout:600
    const off=await begin(0);for(let i=0;i<21;i++)await wrong(off.m.id,off.session.user.id);assert.equal((await games.snapshot(off.m.id,off.session.user.id)).status,'playing');
   });
   await t.test('HTTP accepts 50 HP and validates noise mutations',async()=>{
-   const session=await auth.createGuest('HTTP HP');const headers={Authorization:`Bearer ${session.token}`,'Content-Type':'application/json'};
+   const session=await seedLegacyGuest(db,'HTTP HP');const headers={Authorization:`Bearer ${session.token}`,'Content-Type':'application/json'};
    const created=await fetch(`${base}/api/matches/practice`,{method:'POST',headers,body:JSON.stringify({difficulty:'hd',rounds:1,roundSeconds:30,healthCapacity:50})});assert.equal(created.status,201);const m=await created.json() as MatchView;assert.equal(hp(m),50);
    const endpoint=`${base}/api/matches/${m.id}/noise-hits`,body=JSON.stringify({requestId:randomUUID(),round:0});
    assert.equal((await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body})).status,401);

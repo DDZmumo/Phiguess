@@ -17,6 +17,7 @@ import {useRoomNavigationFade} from './use-room-navigation-fade';
 import {useCover} from './Showcase';
 import {playSound} from './sound';
 import {copyText} from './clipboard';
+import {clearRoomNotice,readRoomNotice,roomBanEvent} from './room-removal';
 import './room-options.css';
 
 const roomTabs=[['room','房间'],['challenge','房间设置'],['settings','游玩设置'],['chat','聊天']] as const;
@@ -47,6 +48,7 @@ export function Room({code}:{code:string}) {
   const [playerLimit,setPlayerLimit]=useState(maxPlayers),capacityDragging=useRef(false);
   useEffect(()=>{if(!capacityDragging.current)setPlayerLimit(maxPlayers);},[maxPlayers]);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[copied,setCopied]=useState(false);
+  const [banNotice,setBanNotice]=useState(readRoomNotice);
   const [tab,setTab]=useState<typeof roomTabs[number][0]>('room'),[leaveArmed,setLeaveArmed]=useState(false);
   const [managedPlayer,setManagedPlayer]=useState<string|null>(null);
   const [hostNotice,setHostNotice]=useState<string|null>(null),[pageVisible,setPageVisible]=useState(()=>!document.hidden);
@@ -66,6 +68,17 @@ export function Room({code}:{code:string}) {
   const roomFade=useRoomNavigationFade(reduce);
   const [launchPhase,setLaunchPhase]=useState<'idle'|'fading'|'loading'>('idle'),launchShade=useRef<HTMLDivElement>(null);
   const [activeMatchId,setActiveMatchId]=useState<string|null>(null);
+  useEffect(()=>{
+    clearRoomNotice();
+    const receive=(event:Event)=>{
+      setBanNotice((event as CustomEvent<string>).detail);
+      setActiveMatchId(null);
+      setLaunchPhase('idle');
+      if(launchShade.current)gsap.set(launchShade.current,{opacity:0});
+    };
+    window.addEventListener(roomBanEvent,receive);
+    return()=>window.removeEventListener(roomBanEvent,receive);
+  },[]);
   const {phase:tabPhase,prepare:prepareTab}=useSlidingTabs(root,[roomPanel,challengePanel,settingsPanel,chatPanel],navIndex,reduce);
   useEffect(()=>{
     const id=room?.matchId;setActiveMatchId(null);if(!id)return;
@@ -240,7 +253,7 @@ export function Room({code}:{code:string}) {
         <div ref={chatPanel} className="hub-tab-panel room-tab-panel room-chat-panel" aria-hidden={tab!=='chat'} inert={tab!=='chat'||tabPhase!=='idle'}>
           <RoomChat active={tab==='chat'&&tabPhase==='idle'} connected={connected} room={room} performances={performances} incoming={incomingChat}/>
         </div>
-      {(error||loadError)&&<p className="room-notice" role="alert">{error||loadError}</p>}
+      {(banNotice||error||loadError)&&<p className="room-notice" role="alert">{banNotice||error||loadError}</p>}
     </div>
     <p className={`room-host-notice ${hostNotice&&tab==='room'?'is-visible':''}`} role="status" aria-hidden={!hostNotice||tab!=='room'}>你已成为房主</p>
       <footer className="room-lobby-footer room-shared-footer">

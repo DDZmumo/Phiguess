@@ -33,6 +33,17 @@ export async function activeSubmissionBan(sql:Sql,author:string,ip:string|null):
   return ban.count?{expiresAt:ban.permanent?null:ban.expiresAt!.getTime()}:null;
 }
 
+export async function closeOpenProposals(sql:Sql,matching:'author_id'|'author_ip',target:string){
+  const pending=await sql.query<{id:string}>(`SELECT p.id FROM alias_proposals p JOIN alias_proposal_results result USING(id)
+    WHERE p.${matching}=$1 AND result.status='open' ORDER BY p.id FOR UPDATE OF p`,[target]);
+  if(!pending.rows.length)return 0;
+  // Votes and quick reviews also take this row lock. Recheck the status after acquiring it.
+  const closed=await sql.query(`INSERT INTO alias_moderation(proposal_id,action)
+    SELECT id,'close' FROM alias_proposal_results WHERE id=ANY($1::uuid[]) AND status='open'
+    ON CONFLICT (proposal_id) DO NOTHING RETURNING proposal_id`,[pending.rows.map(row=>row.id)]);
+  return closed.rows.length;
+}
+
 export async function setSubmissionBan(db:Db,id:string,input:z.infer<typeof AliasSubmissionBanInput>){
   return db.transaction(async sql=>{
     const source=(await sql.query<{author:string;ip:string|null}>(`SELECT author_id AS author,host(author_ip) AS ip
@@ -54,15 +65,7 @@ export async function setSubmissionBan(db:Db,id:string,input:z.infer<typeof Alia
     const expiresAt=await banExpiresAt(sql,input.duration);
     await sql.query(`INSERT INTO ${table}(${column},expires_at) VALUES ($1,$2)
       ON CONFLICT (${column}) DO UPDATE SET expires_at=excluded.expires_at`,[target,expiresAt]);
-    const matching=byPlayer?'author_id':'author_ip';
-    const pending=await sql.query<{id:string}>(`SELECT p.id FROM alias_proposals p JOIN alias_proposal_results result USING(id)
-      WHERE p.${matching}=$1 AND result.status='open' ORDER BY p.id FOR UPDATE OF p`,[target]);
-    if(!pending.rows.length)return {closed:0};
-    // Votes and quick reviews also take this row lock. Read the current state after acquiring it.
-    const closed=await sql.query(`INSERT INTO alias_moderation(proposal_id,action)
-      SELECT id,'close' FROM alias_proposal_results WHERE id=ANY($1::uuid[]) AND status='open'
-      ON CONFLICT (proposal_id) DO NOTHING RETURNING proposal_id`,[pending.rows.map(row=>row.id)]);
-    return {closed:closed.rows.length};
+    return {closed:await closeOpenProposals(sql,byPlayer?'author_id':'author_ip',target)};
   });
 }
 

@@ -8,7 +8,7 @@ import type {INestApplication} from '@nestjs/common';
 import {io,type Socket} from 'socket.io-client';
 import {AppModule,configureApp} from '../apps/server/src/app';
 import {Db} from '../apps/server/src/db';
-import {AuthService} from '../apps/server/src/auth';
+import {seedLegacyGuest} from './fixtures/legacy-guest';
 import {GamesService} from '../apps/server/src/games';
 import {GeneratedArtworks} from '../apps/server/src/generated-artworks';
 import {RoomsService} from '../apps/server/src/rooms';
@@ -23,12 +23,12 @@ test('room loading cutoff, removal and room admission',{timeout:90000},async t=>
   await migrate(db);
   for(let index=0;index<5;index++){const song=randomUUID();await db.query('INSERT INTO songs(id,title,chapter,chapter_name,composer) VALUES($1,$2,1,$3,$4)',[song,`Loading ${index}`,'Fixture','Composer']);for(const difficulty of ['hd','in']){const artwork=randomUUID();await db.query('INSERT INTO artworks(id,song_id,version,difficulty,storage_key,mime,bytes,illustrator) VALUES($1,$2,$3,$4,$5,$6,1,$7)',[artwork,song,'loading-fixture',difficulty,artwork+'.svg','image/svg+xml','Illustrator']);}}
   const module=await Test.createTestingModule({imports:[AppModule]}).compile();app=module.createNestApplication({logger:false,bodyParser:false});configureApp(app);await app.listen(0,'127.0.0.1');
-  const games=app.get(GamesService),rooms=app.get(RoomsService),auth=app.get(AuthService),base=await app.getUrl();
-  async function begin(endless=false,count=3){const users=await Promise.all(Array.from({length:count},(_,index)=>auth.createGuest(`Loading ${index}`)));const room=await rooms.create(users[0]!.user,RoomOptions.parse({difficulty:endless?'in':'hd',rounds:endless?0:1,roundSeconds:30,healthCapacity:20,maxPlayers:8,...(endless?{matchSeconds:120}:{})}));for(const user of users.slice(1))await rooms.join(room.code,user.user);for(const user of users)await rooms.ready(room.code,user.user.id,true);const match=await rooms.start(room.code,users[0]!.user.id,true);assert.equal(match.loadingDeadlineAt,clock+ROOM_LOADING_TIMEOUT_MS);return {users,code:room.code,match};}
+  const games=app.get(GamesService),rooms=app.get(RoomsService),base=await app.getUrl();
+  async function begin(endless=false,count=3){const users=await Promise.all(Array.from({length:count},(_,index)=>seedLegacyGuest(db,`Loading ${index}`)));const room=await rooms.create(users[0]!.user,RoomOptions.parse({difficulty:endless?'in':'hd',rounds:endless?0:1,roundSeconds:30,healthCapacity:20,maxPlayers:8,...(endless?{matchSeconds:120}:{})}));for(const user of users.slice(1))await rooms.join(room.code,user.user);for(const user of users)await rooms.ready(room.code,user.user.id,true);const match=await rooms.start(room.code,users[0]!.user.id,true);assert.equal(match.loadingDeadlineAt,clock+ROOM_LOADING_TIMEOUT_MS);return {users,code:room.code,match};}
   async function socket(token:string){const connection=io(base,{auth:{token},transports:['websocket'],reconnection:false});sockets.push(connection);await new Promise<void>((resolve,reject)=>{connection.once('connect',()=>resolve());connection.once('connect_error',reject);});return connection;}
   const gone=(error:any)=>error.getStatus?.()===410&&error.getResponse().code==='ROOM_LOADING_REMOVED';
   await t.test('a failed artwork directory releases the inserted match',async()=>{
-   const user=await auth.createGuest('Preparation failure'),generated=app!.get(GeneratedArtworks);
+   const user=await seedLegacyGuest(db,'Preparation failure'),generated=app!.get(GeneratedArtworks);
    const createSession=generated.createSession;
    generated.createSession=async()=>{throw new Error('mkdir failed');};
    try{
@@ -41,7 +41,7 @@ test('room loading cutoff, removal and room admission',{timeout:90000},async t=>
   await t.test('solo loading expires at 90 seconds and releases both capacity and the player',async()=>{
    const previous=process.env.ACTIVE_MATCH_LIMIT;process.env.ACTIVE_MATCH_LIMIT='2';
    const options=GameOptions.parse({difficulty:'hd',rounds:1});
-   const [a,b,c]=await Promise.all(['Waiting solo','Loaded solo','Next solo'].map(name=>auth.createGuest(name)));
+   const [a,b,c]=await Promise.all(['Waiting solo','Loaded solo','Next solo'].map(name=>seedLegacyGuest(db,name)));
    try{
     const pending=await games.createSolo(a!.user,options,true);
     const loaded=await games.createSolo(b!.user,options,true);
@@ -61,8 +61,8 @@ test('room loading cutoff, removal and room admission',{timeout:90000},async t=>
    }finally{if(previous===undefined)delete process.env.ACTIVE_MATCH_LIMIT;else process.env.ACTIVE_MATCH_LIMIT=previous;}
   });
   await t.test('guessing activity counts started solo and room players until their games finish',async()=>{
-   const soloUser=(await auth.createGuest('Solo activity')).user;
-   const lobbyUser=(await auth.createGuest('Lobby activity')).user;
+   const soloUser=(await seedLegacyGuest(db,'Solo activity')).user;
+   const lobbyUser=(await seedLegacyGuest(db,'Lobby activity')).user;
    await rooms.create(lobbyUser,RoomOptions.parse({difficulty:'hd'}));
    const solo=await games.createSolo(soloUser,GameOptions.parse({difficulty:'hd',rounds:1}),true);
    const {users:[a,b,c],code,match}=await begin();
@@ -98,7 +98,7 @@ test('room loading cutoff, removal and room admission',{timeout:90000},async t=>
    const playing=await games.snapshot(match.id,b!.user.id);assert.equal(playing.awaitingReady,false);assert.equal(playing.players.length,2);assert.equal(playing.startsAt,clock+3000);assert.equal(playing.matchEndsAt,playing.startsAt+120000);const handover=rooms.snapshot(code,b!.user.id).hostChange!;assert.equal(rooms.snapshot(code,b!.user.id).hostId,b!.user.id);assert.deepEqual(handover,{eventId:handover.eventId,previousHostId:a!.user.id,hostId:b!.user.id,matchId:match.id,reason:'loading'});
    await assert.rejects(games.snapshot(match.id,a!.user.id),gone);await assert.rejects(games.ready(match.id,a!.user.id),gone);await assert.rejects(games.image(match.id,0,a!.user.id),gone);assert.equal(await games.active(a!.user.id),null);assert.equal((await db.query('SELECT count(*)::int AS n FROM match_players WHERE match_id=$1',[match.id])).rows[0]!.n,2);
    const response=await fetch(base+'/api/matches/'+match.id,{headers:{Authorization:'Bearer '+a!.token}});assert.equal(response.status,410);assert.equal((await response.json() as any).roomCode,code);
-   await assert.rejects(rooms.join(code,a!.user),/already started/);const d=await auth.createGuest('Other host'),other=await rooms.create(d.user,RoomOptions.parse({difficulty:'hd'}));assert.equal((await rooms.join(other.code,a!.user)).players.length,2);
+   await assert.rejects(rooms.join(code,a!.user),/already started/);const d=await seedLegacyGuest(db,'Other host'),other=await rooms.create(d.user,RoomOptions.parse({difficulty:'hd'}));assert.equal((await rooms.join(other.code,a!.user)).players.length,2);
    clock=playing.startsAt+1;await games.skipRound(match.id,b!.user.id,0);await new Promise(resolve=>setTimeout(resolve,30));assert.equal(states.length,0,'Excluded socket must not receive future match states');
    clock=playing.matchEndsAt!;await games.tick();assert.equal((await games.result(match.id,b!.user.id)).players.length,2);assert.equal(rooms.snapshot(code,b!.user.id).matchId,null);assert.deepEqual(rooms.snapshot(code,b!.user.id).hostChange,handover,'Deferred handover must survive until the new host returns to the room');await rooms.leave(other.code,a!.user.id);assert.equal((await rooms.join(code,a!.user)).players.length,3);
   });
@@ -128,7 +128,7 @@ test('room loading cutoff, removal and room admission',{timeout:90000},async t=>
    const {users:[a,b],code,match}=await begin(true,2);clock=match.loadingDeadlineAt!+1;await games.tick();assert.equal(await games.active(a!.user.id),null);assert.equal(await games.active(b!.user.id),null);await assert.rejects(games.snapshot(match.id,a!.user.id),gone);assert.throws(()=>rooms.snapshot(code,a!.user.id));assert.equal((await db.query('SELECT status FROM matches WHERE id=$1',[match.id])).rows[0]!.status,'interrupted');const fresh=await rooms.create(a!.user,RoomOptions.parse({difficulty:'hd'}));assert.equal((await rooms.join(fresh.code,b!.user)).players.length,2);
   });
   await t.test('compressed JSON is rejected before decompression and the service remains healthy',async()=>{
-   const body=Buffer.from(JSON.stringify({name:'Compressed'}));for(const [encoding,compressed]of [['gzip',gzipSync(body)],['br',brotliCompressSync(body)]] as const){const response=await fetch(base+'/api/auth/guest',{method:'POST',headers:{'Content-Type':'application/json','Content-Encoding':encoding},body:compressed});assert.equal(response.status,415);assert.equal((await fetch(base+'/api/health/ready')).status,200);}
+   const body=Buffer.from(JSON.stringify({name:'Compressed',password:'fixture-password'}));for(const [encoding,compressed]of [['gzip',gzipSync(body)],['br',brotliCompressSync(body)]] as const){const response=await fetch(base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json','Content-Encoding':encoding},body:compressed});assert.equal(response.status,415);assert.equal((await fetch(base+'/api/health/ready')).status,200);}
   });
  }finally{for(const connection of sockets)connection.disconnect();Date.now=realNow;if(app)await app.close();await db.close();process.env.DATABASE_URL=databaseUrl;await admin.query(`DROP SCHEMA "${schema}" CASCADE`);await admin.close();}
 });

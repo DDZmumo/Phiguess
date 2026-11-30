@@ -1,0 +1,8 @@
+[Unit]
+Description=Phiguess local Direct Mail relay
+
+[Socket]
+ListenStream=127.0.0.1:1465
+
+[Install]
+WantedBy=sockets.target

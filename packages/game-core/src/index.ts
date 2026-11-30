@@ -2,6 +2,10 @@ import type { Difficulty } from '../../contracts/src';
 
 export const SONG_MAX_SCORE:Record<Difficulty,number>={ez:500,hd:1000,in:2000,at:3000};
 export const THIRD_HINT_SCORE_MULTIPLIER=.85;
+export function normalizeAnswer(value:string) {
+  return value.normalize('NFKC').replace(/\s+/gu,'').toLowerCase();
+}
+
 export function scoreAnswer(difficulty:Difficulty,elapsedMs:number,durationMs:number,wrongAttempts=0,downgraded=false):number{
   if(durationMs<=0||elapsedMs>=durationMs)return 0;
   const timeLoss=Math.max(0,Math.min(1,(elapsedMs-durationMs/6)/(durationMs*5/6)))*.5;

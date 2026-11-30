@@ -5,8 +5,12 @@ import {createHash,randomUUID} from 'node:crypto';
 import {readFile,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {resolve} from 'node:path';
+import {io,type Socket} from 'socket.io-client';
+import type {RoomBanNotice,RoomRemovalNotice} from '../packages/contracts/src';
 import {Db} from '../apps/server/src/db';
 import {AuthService} from '../apps/server/src/auth';
+import {seedLegacyGuest} from './fixtures/legacy-guest';
+import {seedRegisteredPlayer} from './fixtures/registered-player';
 import {startAdmin} from '../apps/server/src/admin/main';
 import {migrate} from '../tools/migrate';
 
@@ -23,7 +27,7 @@ test('admin access, lifecycle, interruption and community moderation',{timeout:9
  Object.assign(process.env,{PORT:String(apiPort),PHIGUESS_ADMIN_PORT:String(adminPort),PUBLIC_ORIGIN:origin,PHIGUESS_ADMIN_ORIGIN:origin,
   PHIGUESS_ADMIN_PASSWORD:password,PHIGUESS_ADMIN_USER:'admin',DATABASE_URL:url.toString(),GENERATED_ASSET_DIR:resolve(process.env.TEST_ROOT!,'admin-generated')});
  delete process.env.PHIGUESS_ADMIN_PASSWORD_FILE;
- const db=new Db();let close:(()=>Promise<void>)|undefined,cookie='';
+ const db=new Db(),sockets=new Set<Socket>();let close:(()=>Promise<void>)|undefined,cookie='';
  async function request(url:string,body?:object,headers:Record<string,string>={}){
   const r=await fetch(url,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...headers},body:body?JSON.stringify(body):undefined});
   if(r.headers.has('set-cookie'))cookie=r.headers.get('set-cookie')!.split(';')[0]!;
@@ -34,7 +38,9 @@ test('admin access, lifecycle, interruption and community moderation',{timeout:9
  async function ok(p:ReturnType<typeof request>){const r=await p;assert(r.status<300,JSON.stringify(r));return r.body;}
  try{
   await migrate(db);
-  const moderator=await new AuthService(db).login('linked-player',randomUUID());
+  const moderatorPassword=randomUUID();
+  await seedRegisteredPlayer(db,'linked-player',moderatorPassword);
+  const moderator=await new AuthService(db).login('linked-player',moderatorPassword);
   const linkedAccounts=resolve(process.env.TEST_ROOT!,'linked-admins.json');
   await writeFile(linkedAccounts,JSON.stringify([{name:'linked-admin',salt:'a'.repeat(32),hash:'b'.repeat(64),playerId:moderator.user.id}]));
   process.env.PHIGUESS_ADMIN_ACCOUNTS_FILE=linkedAccounts;
@@ -45,14 +51,37 @@ test('admin access, lifecycle, interruption and community moderation',{timeout:9
   assert.equal((await request(origin+'/admin/api/mode',{mode:'stopped'},{Origin:'https://other.test',Cookie:cookie})).status,403);
   const song=randomUUID();await db.query('INSERT INTO songs(id,title,aliases) VALUES($1,$2,$3)',[song,'Admin fixture','["upstream"]']);
   await db.query("INSERT INTO artworks(id,song_id,version,difficulty,storage_key,mime,bytes) VALUES($1,$2,'v','hd','admin.svg','image/svg+xml',1)",[randomUUID(),song]);
-  const users=[];for(let i=0;i<3;i++)users.push(await ok(request(game+'auth/login',{name:'admin-test-'+i,password:randomUUID()})));
+  const users=[];for(let i=0;i<3;i++){
+    const name='admin-test-'+i,password=randomUUID();
+    await seedRegisteredPlayer(db,name,password);
+    users.push(await ok(request(game+'auth/login',{name,password})));
+  }
   const [a,b,c]=users.map(u=>u.token as string) as [string,string,string];
   const options={difficulty:'hd',rounds:1,roundSeconds:90,healthCapacity:0};
   const solo=await ok(play('matches/practice',a,options)),room=await ok(play('rooms',b,options));
   await ok(play('rooms/'+room.code+'/join',c,{}));
+  const lobby=await ok(play('rooms',moderator.token,{...options,maxPlayers:4}));
+  await ok(play('rooms/'+lobby.code+'/visibility',moderator.token,{visibility:'public'}));
+  const waiting=await ok(admin('status'));
+  assert.equal(waiting.matches.length,1);
+  assert.equal(waiting.rooms.length,2);
+  assert.deepEqual(waiting.rooms.find((item:{code:string})=>item.code===room.code)?.players.map((p:{id:string})=>p.id),
+    [users[1].user.id,users[2].user.id]);
+  assert.equal(waiting.rooms.find((item:{code:string})=>item.code===room.code)?.visibility,'private');
+  const publicLobby=waiting.rooms.find((item:{code:string})=>item.code===lobby.code);
+  assert.equal(publicLobby.phase,'waiting');assert.equal(publicLobby.matchId,null);
+  assert.equal(publicLobby.visibility,'public');assert.equal(publicLobby.maxPlayers,4);assert.equal(publicLobby.hostId,moderator.user.id);
+  const publicDirectory=await ok(play('rooms',a));
+  assert(!publicDirectory.some((item:{code?:string})=>item.code===room.code));
   for(const token of [b,c])await ok(play('rooms/'+room.code+'/ready',token,{ready:true}));
   const multiplayer=await ok(play('rooms/'+room.code+'/start',b,{}));
   const before=await ok(admin('status'));assert.equal(before.matches.length,2);assert(before.host.totalMemory>0);
+  const liveRoom=before.rooms.find((item:{code:string})=>item.code===room.code);
+  assert.equal(liveRoom.matchId,multiplayer.id);
+  assert.equal(liveRoom.phase,before.matches.find((item:{id:string})=>item.id===multiplayer.id).phase);
+  assert.equal(before.rooms.find((item:{code:string})=>item.code===lobby.code).phase,'waiting');
+  assert.equal((await admin('rooms/'+room.code+'/dissolve',{})).status,409);
+  assert.equal((await ok(play('rooms/'+room.code,b))).matchId,multiplayer.id);
   // Each player exposes the UUID, avatar field and the last address seen by the game API.
   const seen=before.matches.flatMap((m:{players:{id:string;name:string;ip:string|null;avatarUrl:string|null}[]})=>m.players);
   assert.equal(seen.length,3);
@@ -61,11 +90,30 @@ test('admin access, lifecycle, interruption and community moderation',{timeout:9
   assert.equal((await ok(play('matches/'+multiplayer.id+'/result',b))).status,'interrupted');
   assert.equal((await ok(play('rooms/'+room.code,b))).matchId,null);
   await ok(admin('mode',{mode:'maintenance',reason:'测试维护'}));
-  const offline=await ok(admin('status'));assert.equal(offline.mode,'maintenance');assert.equal(offline.backend,false);assert.equal(offline.notice.progressSaved,true);
+  const offline=await ok(admin('status'));assert.equal(offline.mode,'maintenance');assert.equal(offline.backend,false);assert.equal(offline.notice.progressSaved,true);assert.deepEqual(offline.rooms,[]);
   await assert.rejects(fetch(game+'health/ready'));
   await close();close=undefined;close=await startAdmin();cookie='';
   await ok(admin('login',{name:'admin',password}));assert.equal((await ok(admin('status'))).mode,'maintenance');
-  await ok(admin('mode',{mode:'running'}));assert.equal((await ok(admin('status'))).matches[0].id,solo.id);
+  await ok(admin('mode',{mode:'running'}));const resumed=await ok(admin('status'));assert.equal(resumed.matches[0].id,solo.id);
+  assert.equal(resumed.rooms.find((item:{code:string})=>item.code===lobby.code)?.phase,'waiting');
+  const dissolvePath='rooms/'+room.code+'/dissolve';
+  assert.equal((await request(origin+'/admin/api/'+dissolvePath,{},{Origin:origin,'X-Phiguess-Admin':'1'})).status,401);
+  const roomMembers=await Promise.all([b,c].map(connectPlayer));
+  for(const socket of roomMembers){
+    const result=await socket.timeout(4000).emitWithAck('room:subscribe',{code:room.code});
+    assert.equal(result.ok,true);
+  }
+  const removed=roomMembers.map(socket=>nextNotice<RoomRemovalNotice>(socket,'room:removed'));
+  const [firstRemoved,secondRemoved]=await Promise.all([...removed,ok(admin(dissolvePath,{}))]);
+  for(const notice of [firstRemoved,secondRemoved])assert.deepEqual(notice,{code:room.code,reason:'admin-dissolved'});
+  for(const socket of roomMembers){socket.disconnect();sockets.delete(socket);}
+  assert.equal((await play('rooms/'+room.code,b)).status,404);
+  assert.equal((await admin(dissolvePath,{})).status,404);
+  const remaining=await ok(admin('status'));
+  assert.deepEqual(remaining.rooms.map((item:{code:string})=>item.code),[lobby.code]);
+  assert.deepEqual(remaining.matches.map((item:{id:string})=>item.id),[solo.id]);
+  await ok(play('rooms/'+lobby.code+'/leave',moderator.token,{}));
+  assert(!(await ok(admin('status'))).rooms.some((item:{code:string})=>item.code===lobby.code));
   await ok(admin('matches/'+solo.id+'/interrupt',{}));assert.equal((await ok(play('matches/'+solo.id+'/result',a))).status,'interrupted');
   const post=(alias:string)=>ok(play('alias-proposals',a,{songId:song,alias}));
   const first=await post('候选'),other=await post('社区别名');
@@ -131,6 +179,7 @@ test('admin access, lifecycle, interruption and community moderation',{timeout:9
   await ok(admin('manage/scores/'+published+'/'+player,{action:'delete'}));
   assert.equal((await ok(admin('manage/scores'))).rows.length,0);
   assert.equal((await play('matches/'+published+'/publication',a,{published:true})).status,409);
+  await seedRegisteredPlayer(db,'managed','example-password');
   const managed=await ok(request(game+'auth/login',{name:'managed',password:'example-password'}));
   await ok(admin('manage/players/'+managed.user.id,{name:'renamed'}));
   assert.equal((await ok(admin('manage/players?q=renamed'))).rows[0].id,managed.user.id);
@@ -148,7 +197,7 @@ test('admin access, lifecycle, interruption and community moderation',{timeout:9
   assert.deepEqual(reset,{ok:true});assert.equal((await play('me',login.token)).status,401);
   assert.equal((await request(game+'auth/login',{name:'renamed',password:'example-password'})).status,401);
   const newLogin=await ok(request(game+'auth/login',{name:'renamed',password:'new-test-password'}));
-  const guest=await ok(request(game+'auth/guest',{name:'Guest managed'}));
+  const guest=await seedLegacyGuest(db,'Guest managed');
   assert.equal((await admin('manage/players/'+guest.user.id,{password:'guest-cannot-have-password'})).status,409);
   for(const u of [guest,newLogin]){
     assert.equal((await admin('manage/players/'+u.user.id,{action:'delete',expectedName:'stale-name'})).status,409);
@@ -253,7 +302,102 @@ test('admin access, lifecycle, interruption and community moderation',{timeout:9
   await ok(play('alias-proposals/'+again.id+'/moderate',moderator.token,{action:'delete'}));
   assert.equal((await ok(admin('proposals'))).find((p:{id:string})=>p.id===again.id),undefined);
   assert.deepEqual((await ok(play('library',b))).songs.find((s:{id:string})=>s.id===song).aliases,['upstream']);
+  async function registered(name:string,email?:string){
+    const secret=randomUUID();
+    await seedRegisteredPlayer(db,name,secret,email);
+    return ok(request(game+'auth/login',{name,password:secret}));
+  }
+  async function openProposal(authorId:string,alias:string){
+    const {rows:[proposal]}=await db.query<{id:string}>(`INSERT INTO alias_proposals(song_id,author_id,alias,normalized,spellings)
+      VALUES($1,$2,$3,$3,$4) RETURNING id`,[song,authorId,alias,JSON.stringify([alias])]);
+    await db.query('INSERT INTO alias_votes(proposal_id,voter_id,choice) VALUES($1,$2,1)',[proposal!.id,authorId]);
+    return proposal!.id;
+  }
+  async function connectPlayer(token:string){
+    const socket=io(new URL(game).origin,{auth:{token},transports:['websocket'],reconnection:false,timeout:4000});
+    sockets.add(socket);
+    await new Promise<void>((resolve,reject)=>{socket.once('connect',resolve);socket.once('connect_error',reject);});
+    return socket;
+  }
+  async function connectMatch(token:string,id:string){
+    const socket=await connectPlayer(token);
+    const result=await socket.timeout(4000).emitWithAck('match:subscribe',{id});
+    assert.equal(result.ok,true);
+    return socket;
+  }
+  function nextNotice<T>(socket:Socket,name:string){
+    return new Promise<T>((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('Missing '+name+' notice')),4000);
+      socket.once(name,(value:T)=>{clearTimeout(timer);resolve(value);});
+    });
+  }
+  const mailbox='suspended-player@example.test';
+  const soloPlayer=await registered('封禁单人',mailbox);
+  const pendingSolo=await openProposal(soloPlayer.user.id,'单人暂封提案');
+  const soloMatch=await ok(play('matches/practice',soloPlayer.token,options));
+  const soloSocket=await connectMatch(soloPlayer.token,soloMatch.id);
+  const playingSolo=nextNotice<void>(soloSocket,'player:banned');
+  await Promise.all([playingSolo,ok(admin('manage/players/'+soloPlayer.user.id,{suspended:true,duration:'1d'}))]);
+  assert.equal((await db.query('SELECT status FROM matches WHERE id=$1',[soloMatch.id])).rows[0]?.status,'interrupted');
+  assert.equal((await play('matches/practice',soloPlayer.token,options)).status,401);
+  assert.equal((await play('rooms',soloPlayer.token,options)).status,401);
+  assert.equal((await play('alias-proposals/'+pendingSolo+'/vote',soloPlayer.token,{choice:1})).status,401);
+  assert.equal((await play('alias-proposals',soloPlayer.token,{songId:song,alias:'封后投稿'})).status,401);
+  assert.equal((await db.query('SELECT status FROM alias_proposal_results WHERE id=$1',[pendingSolo])).rows[0]?.status,'open');
+  assert.equal((await ok(admin('manage/players?q='+soloPlayer.user.id))).rows[0].email,mailbox);
+  assert.equal((await ok(admin('manage/player-bans'))).find((p:{id:string})=>p.id===soloPlayer.user.id).email,mailbox);
+  await assert.rejects(seedRegisteredPlayer(db,'重复绑定邮箱','fixture-password',mailbox),{code:'23505'});
+  for(const path of ['leaderboards','library','alias-proposals']){
+    const anonymous=await ok(request(game+path));
+    assert.deepEqual(await ok(play(path,soloPlayer.token)),anonymous);
+  }
+  const ownerPlayer=await registered('房主待封');
+  const memberPlayer=await registered('成员待封');
+  const observer=await registered('房间观察者');
+  const running=await ok(play('rooms',ownerPlayer.token,options));
+  for(const player of [memberPlayer,observer])await ok(play('rooms/'+running.code+'/join',player.token,{}));
+  const directory=await ok(request(game+'rooms'));
+  assert.equal(directory.find((room:{host:{name:string}})=>room.host.name==='房主待封').code,undefined);
+  assert.deepEqual(await ok(play('rooms',soloPlayer.token)),directory);
+  assert.equal((await request(game+'rooms/'+running.code+'/join',{})).status,401);
+  assert.equal((await play('rooms/'+running.code+'/join',soloPlayer.token,{})).status,401);
+  assert.equal((await request(game+'matches/practice',options)).status,401);
+  assert.equal((await request(game+'alias-proposals/'+pendingSolo+'/vote',{choice:1})).status,401);
+  for(const player of [ownerPlayer,memberPlayer,observer])await ok(play('rooms/'+running.code+'/ready',player.token,{ready:true}));
+  const firstRoomMatch=await ok(play('rooms/'+running.code+'/start',ownerPlayer.token,{}));
+  const observing=await connectMatch(observer.token,firstRoomMatch.id);
+  const submission=await openProposal(ownerPlayer.user.id,'仅投稿封禁');
+  assert.deepEqual(await ok(admin(banPath(submission),{scope:'player',blocked:true,duration:'1d'})),{ok:true,closed:1});
+  assert.equal((await play('alias-proposals',ownerPlayer.token,{songId:song,alias:'投稿权限测试'})).body.code,'ALIAS_SUBMISSION_BANNED');
+  await ok(play('alias-proposals/'+pendingSolo+'/vote',ownerPlayer.token,{choice:-1}));
+  assert.equal((await ok(play('me/active',ownerPlayer.token))).match.id,firstRoomMatch.id);
+  await ok(admin(banPath(submission),{scope:'player',blocked:false}));
+
+  const memberNotice=nextNotice<RoomBanNotice>(observing,'room:player-banned');
+  const [removedMember]=await Promise.all([memberNotice,ok(admin('manage/players/'+memberPlayer.user.id,{suspended:true,duration:'1d'}))]);
+  assert.deepEqual(removedMember,{code:running.code,matchId:firstRoomMatch.id,playerName:'成员待封',dissolved:false});
+  const survivors=await ok(play('rooms/'+running.code,ownerPlayer.token));
+  assert.equal(survivors.matchId,null);
+  assert.deepEqual(survivors.players.map((p:{id:string})=>p.id),[ownerPlayer.user.id,observer.user.id]);
+  assert.equal((await ok(play('matches/'+firstRoomMatch.id+'/result',observer.token))).status,'interrupted');
+  observing.disconnect();
+  sockets.delete(observing);
+
+  for(const player of [ownerPlayer,observer])await ok(play('rooms/'+running.code+'/ready',player.token,{ready:true}));
+  const secondRoomMatch=await ok(play('rooms/'+running.code+'/start',ownerPlayer.token,{}));
+  const awaitingHostBan=await connectMatch(observer.token,secondRoomMatch.id);
+  const pendingHost=await openProposal(ownerPlayer.user.id,'房主永久封禁');
+  const acceptedHost=await openProposal(ownerPlayer.user.id,'已收录封禁测试');
+  await ok(play('alias-proposals/'+acceptedHost+'/moderate',moderator.token,{action:'approve'}));
+  const hostNotice=nextNotice<RoomBanNotice>(awaitingHostBan,'room:player-banned');
+  const [removedHost]=await Promise.all([hostNotice,ok(admin('manage/players/'+ownerPlayer.user.id,{suspended:true,duration:'permanent'}))]);
+  assert.deepEqual(removedHost,{code:running.code,matchId:secondRoomMatch.id,playerName:'房主待封',dissolved:true});
+  assert.equal((await play('rooms/'+running.code,observer.token)).status,404);
+  assert.equal((await ok(play('matches/'+secondRoomMatch.id+'/result',observer.token))).status,'interrupted');
+  const statuses=await db.query('SELECT id,status FROM alias_proposal_results WHERE id=ANY($1::uuid[])',[[pendingHost,acceptedHost]]);
+  assert.equal(statuses.rows.find(row=>row.id===pendingHost)?.status,'expired');
+  assert.equal(statuses.rows.find(row=>row.id===acceptedHost)?.status,'accepted');
   await ok(admin('mode',{mode:'stopped'}));assert.equal((await ok(admin('status'))).mode,'stopped');
   await ok(admin('logout',{}));assert.equal((await admin('status')).status,401);
- }finally{await close?.();await db.close();for(const key of Object.keys(process.env))if(!(key in original))delete process.env[key];Object.assign(process.env,original);await owner.query('DROP SCHEMA '+schema+' CASCADE');await owner.close();}
+ }finally{for(const socket of sockets)socket.disconnect();await close?.();await db.close();for(const key of Object.keys(process.env))if(!(key in original))delete process.env[key];Object.assign(process.env,original);await owner.query('DROP SCHEMA '+schema+' CASCADE');await owner.close();}
 });

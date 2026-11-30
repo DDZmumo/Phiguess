@@ -1,4 +1,5 @@
 import { useStore } from './store';
+import {PLAYER_NAME_RESERVED_MESSAGE} from '../../../packages/contracts/src';
 import {returnAfterRoomRemoval} from './room-removal';
 
 export class ApiError extends Error {
@@ -13,13 +14,28 @@ export async function api<T>(path:string,method='GET',body?:unknown,signal?:Abor
   const requestState=useStore.getState(),token=requestState.session?.token,roomEpoch=requestState.roomEpoch;
   const response=await fetch(`/api/${path}`,{method,signal,headers:{...(path==='matches/practice'||/^rooms\/[A-Z2-9]{6}\/start$/.test(path)?{'X-Artwork-Ready':'1'}:{}),...(token?{Authorization:`Bearer ${token}`} : {}),...(body!==undefined?{'Content-Type':'application/json'}:{})},body:body===undefined?undefined:JSON.stringify(body)});
   const data=await response.json();
-  if(!response.ok) {if(response.status===401&&!path.startsWith('auth/')&&useStore.getState().session?.token===token)useStore.getState().setSession(null);if(response.status===410&&data.code==='ROOM_LOADING_REMOVED'&&useStore.getState().session?.token===token)returnAfterRoomRemoval(data.reason,data.matchId,data.roomCode,roomEpoch);throw new ApiError(response.status,data);}
+  if(!response.ok) {
+    const state=useStore.getState();
+    if(state.session&&state.session.token===token){
+      if(response.status===401&&!path.startsWith('auth/'))state.setSession(null);
+      if(data.code==='EMAIL_BIND_REQUIRED'&&!state.session.user.gameRestricted){
+        state.setSession({...state.session,user:{...state.session.user,gameRestricted:true}});
+      }
+      if(response.status===410&&data.code==='ROOM_LOADING_REMOVED')returnAfterRoomRemoval(data.reason,data.matchId,data.roomCode,roomEpoch);
+    }
+    throw new ApiError(response.status,data);
+  }
   return data;
 }
 export function errorMessage(error:unknown):string {
+  // Validation failures arrive as a list; surface the reserved-name rule verbatim.
+  if(error instanceof ApiError&&Array.isArray(error.payload?.message)&&error.payload.message.some((issue:{message?:string})=>issue?.message===PLAYER_NAME_RESERVED_MESSAGE))return PLAYER_NAME_RESERVED_MESSAGE;
   if(error instanceof Error&&error.name==='TutorialActionError')return error.message;
   if(error instanceof ApiError) {
+    if(typeof error.payload.code==='string'&&(error.payload.code.startsWith('EMAIL_')
+      ||error.payload.code==='ROOM_EMAIL_BIND_REQUIRED'||error.payload.code==='INVALID_CREDENTIALS'))return error.message;
     if(error.payload.code==='BLOCKED_TEXT')return error.message;
+    if(error.payload.code==='GOD_MODE_FORBIDDEN')return error.message;
     if(error.message==='Room has already started')return '这间房间的游戏已经开始，请选择尚未开始的房间。';
     if(error.message==='Player is not in room')return '该玩家已经离开房间。';
     if(error.message==='Loading force-start is not available yet')return '加载满60秒后，房主才能强制开始。';

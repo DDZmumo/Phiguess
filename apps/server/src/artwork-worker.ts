@@ -1,6 +1,7 @@
 import {Worker} from 'node:worker_threads';
 import {resolve} from 'node:path';
 export const ARTWORK_GENERATOR_VERSION='ez-regions-v1';
+export const ARTWORK_PRIORITY={visible:0,next:1,reserve:2} as const;
 export type GeneratedDifficulty='hd'|'in'|'at';
 export interface ArtworkJob{id:string;path:string;seed:number;version:string;difficulty:GeneratedDifficulty}
 interface Queued{job:ArtworkJob;priority:number;resolve:(images:Record<string,Buffer>)=>void;reject:(error:Error)=>void}
@@ -8,12 +9,12 @@ interface Queued{job:ArtworkJob;priority:number;resolve:(images:Record<string,Bu
 /** One CPU worker; generation never runs in the game mutation queue or HTTP event loop. */
 export class ArtworkWorker{
  private worker?:Worker;private queue:Queued[]=[];private current?:Queued;private timer?:NodeJS.Timeout;private closed=false;
- run(job:ArtworkJob,priority=0):Promise<Record<string,Buffer>>{
+ run(job:ArtworkJob,priority:number=ARTWORK_PRIORITY.visible):Promise<Record<string,Buffer>>{
   if(this.closed)return Promise.reject(new Error('Artwork worker closed'));
   if(this.queue.length>=64)return Promise.reject(new Error('Artwork generation queue is full'));
   return new Promise((resolve,reject)=>{this.queue.push({job,priority,resolve,reject});this.pump();});
  }
- promote(id:string){for(const item of this.queue)if(item.job.id===id)item.priority=0;}
+ promote(id:string,priority:number){for(const item of this.queue)if(item.job.id===id)item.priority=Math.min(item.priority,priority);}
  private pump(){
   if(this.current||this.closed||!this.queue.length)return;
   if(!this.worker){

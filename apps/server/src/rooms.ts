@@ -1,9 +1,9 @@
 import { BadRequestException, ConflictException, ForbiddenException, GoneException, HttpException, HttpStatus, Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
 import { randomInt,randomUUID } from 'node:crypto';
-import { ROOM_CHAT_HISTORY_LIMIT, resolveHealthCapacity, type MatchView, type RoomChatInput, type RoomChatMessage, type RoomDirectoryEntry, type RoomOptions, type RoomView, type RoomVisibility } from '../../../packages/contracts/src';
+import { ROOM_CHAT_HISTORY_LIMIT, resolveHealthCapacity, type MatchView, type RoomBanNotice, type RoomChatInput, type RoomChatMessage, type RoomDirectoryEntry, type RoomOptions, type RoomView, type RoomVisibility } from '../../../packages/contracts/src';
 import { SerialQueue } from '../../../packages/game-core/src';
 import type { User } from './auth';
-import { Events,type RoomLoadingRemoval } from './events';
+import { Events,type RoomLoadingRemoval,type RoomMemberRemoval } from './events';
 import { GamesService } from './games';
 import {assertAllowedText} from './blocked-text';
 
@@ -53,7 +53,47 @@ export class RoomsService implements OnModuleDestroy {
   private find(code: string) { const room = this.rooms.get(code); if (!room) throw new NotFoundException('Room not found'); return room; }
   private member(code: string, userId: string) { const room = this.find(code),reason=room.matchId?this.games.loadingRemovalReason(room.matchId,userId):undefined;if(reason)throw new GoneException({message:'Room loading timed out',code:'ROOM_LOADING_REMOVED',matchId:room.matchId,roomCode:code,reason});if(!room.players.some(p=>p.id===userId))throw new ForbiddenException();return room; }
   snapshot(code: string, userId: string) { return this.view(this.member(code,userId)); }
-  directory(userId:string):RoomDirectoryEntry[]{
+  adminRooms():RoomView[]{
+    return [...this.rooms.values()].map(room=>this.view(room));
+  }
+  dissolveWaitingRoom(code:string){
+    return this.queue.run(async()=>{
+      const room=this.find(code);
+      if(room.matchId||room.starting)throw new ConflictException('房间已进入开局流程，请使用强制结束对局。');
+      this.rooms.delete(code);
+      const notice:RoomMemberRemoval={code,userIds:room.players.map(player=>player.id),reason:'admin-dissolved'};
+      this.events.emit('room:member-removed',notice);
+      this.events.emit('room:empty',code);
+    });
+  }
+  async enforcePlayerBan({id,name}:{id:string;name:string},until:Date|null){
+    this.games.setPlayerSuspension(id,until);
+    this.events.emit('player:banned',id);
+    const matches=this.games.adminMatches().filter(match=>match.mode==='room'&&match.players.some(player=>player.id===id));
+    const memberships=new Set([...this.rooms.values()].filter(room=>room.hostId===id||room.players.some(player=>player.id===id)).map(room=>room.code));
+    const affected=new Set(memberships);
+    for(const match of matches)if(match.room)affected.add(match.room);
+    for(const code of affected){
+      const current=this.rooms.get(code),match=matches.find(entry=>entry.room===code);
+      const room=memberships.has(code)||current?.matchId===match?.id?current:undefined;
+      const matchId=room?.matchId??match?.id;
+      const recipients=new Set([...(room?.players??[]),...(match?.players??[])].map(player=>player.id));
+      recipients.delete(id);
+      // Publish the new room state and notify the group before the terminal match snapshot.
+      const dissolved=!room||room.hostId===id;
+      if(room&&dissolved){this.rooms.delete(code);this.events.emit('room:empty',code);}
+      else if(room){
+        room.players=room.players.filter(player=>player.id!==id);
+        room.matchId=null;room.starting=false;room.startError=null;
+        for(const player of room.players)player.ready=false;
+        this.publish(room);
+      }
+      const notice:RoomBanNotice={code,playerName:name,dissolved,...(matchId?{matchId}:{})};
+      this.events.emit('room:player-banned',notice,recipients);
+    }
+    await this.games.interruptPlayerMatches(id);
+  }
+  directory(userId?:string):RoomDirectoryEntry[]{
     const rooms=[...this.rooms.values()].sort((a,b)=>b.touchedAt-a.touchedAt);
     return rooms.flatMap(room=>{
       const host=room.players.find(player=>player.id===room.hostId);
@@ -74,6 +114,7 @@ export class RoomsService implements OnModuleDestroy {
   private ensureFree(userId: string) { if ([...this.rooms.values()].some(r => r.players.some(p => p.id === userId))) throw new ConflictException('Leave your existing room first'); }
   create(user: User, options: RoomOptions) {
     return this.queue.run(async () => {
+      this.games.assertPlayerNotSuspended(user.id);
       this.sweep();this.ensureFree(user.id);
       if (this.rooms.size >= 200) throw new ServiceUnavailableException('Room limit reached');
       const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -97,6 +138,7 @@ export class RoomsService implements OnModuleDestroy {
     });
   }
   private addPlayer(room:Room,user:User){
+    this.games.assertPlayerNotSuspended(user.id);
     if(room.players.some(player=>player.id===user.id))return this.view(room);
     this.ensureFree(user.id);
     if(room.matchId||room.starting)throw new ConflictException('Room has already started');
@@ -185,8 +227,16 @@ export class RoomsService implements OnModuleDestroy {
         const {maxPlayers,...options}=room.options;
         const participants=[room.players.find(player=>player.id===room.hostId)!,...room.players.filter(player=>player.id!==room.hostId)];
         const match=await this.games.createRoom(participants.map(({id,name,avatarUrl})=>({id,name,avatarUrl})),options,waitForReady,room.code);
+        if(this.rooms.get(code)!==room||!room.starting)throw new ConflictException('房间开局已取消');
         room.matchId=match.id;room.starting=false;this.publish(room);return match;
-      }catch(error){room.starting=false;room.startError='题目准备失败，请重新准备后重试。';for(const player of room.players)player.ready=false;this.publish(room);throw error;}
+      }catch(error){
+        if(this.rooms.get(code)===room&&room.starting){
+          room.starting=false;room.startError='题目准备失败，请重新准备后重试。';
+          for(const player of room.players)player.ready=false;
+          this.publish(room);
+        }
+        throw error;
+      }
     });
   }
   leave(code: string, userId: string) {
@@ -195,6 +245,7 @@ export class RoomsService implements OnModuleDestroy {
       // Loading departures do not block others; once play starts, history is preserved.
       room.players=room.players.filter(p=>p.id!==userId);
       if(room.matchId)await this.games.leaveLoadingRoom(room.matchId,userId);
+      if(this.rooms.get(code)!==room)return {left:true};
       if (!room.players.length) { this.rooms.delete(code); this.events.emit('room:empty',code); return { left:true }; }
       if (room.hostId===userId) this.assignHost(room,room.players[0]!.id,'leave');
       this.publish(room); return { left:true };

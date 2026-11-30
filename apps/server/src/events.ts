@@ -2,8 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { EventEmitter } from 'node:events';
 import type { MatchView, RoomChatEvent, RoomRemovalNotice, RoomView } from '../../../packages/contracts/src';
 
-export interface RoomLoadingRemoval {matchId:string;code?:string;userIds:string[];reason:RoomRemovalNotice['reason']}
-export interface RoomMemberRemoval {code:string;userIds:string[];reason:'kicked'}
+export interface RoomMemberRemoval {code:string;userIds:string[];reason:Extract<RoomRemovalNotice['reason'],'kicked'|'admin-dissolved'>}
+export interface RoomLoadingRemoval {matchId:string;code?:string;userIds:string[];reason:Exclude<RoomRemovalNotice['reason'],RoomMemberRemoval['reason']>}
 
 @Injectable()
 export class Events extends EventEmitter {

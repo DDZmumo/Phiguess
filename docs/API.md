@@ -12,14 +12,19 @@
 
 | 方法 | 路径 | 权限 | 请求 / 响应 |
 |---|---|---|---|
-| GET | `/health/live` | 公开 | `{ status: "ok", service: "phiguess", version: "1.1.1" }` |
+| GET | `/health/live` | 公开 | `{ status: "ok", service: "phiguess", version: "1.1.2" }` |
 | GET | `/health/ready` | 公开 | 查询数据库 `matches` 表；成功 `{ status: "ok" }`，失败 503 |
-| POST | `/auth/guest` | 公开 | `{ name }` → `{ token, expiresAt, user }`，每次创建新的游客 |
-| POST | `/auth/login` | 公开 | `{ name, password }` → `{ token, expiresAt, user }`；用户名不存在时自动注册，存在时校验密码 |
+| POST | `/auth/login` | 公开 | `{ method: "name" \| "email" \| "uuid", identifier, password }` → `{ token, expiresAt, user }`。旧客户端可提交 `{ name, password }` 登录 |
+| POST | `/auth/email-code` | 公开 | `{ email, purpose: "register" \| "password-reset" }` → `{ retryAfter }`，HTTP 200 |
+| POST | `/auth/register` | 公开 | `{ name, password, email, code }` → `{ token, expiresAt, user }` |
+| POST | `/auth/password-reset` | 公开 | `{ email, code, password }` → `{ ok: true }`，HTTP 200，撤销该账号的所有会话 |
 | POST | `/auth/logout` | 当前会话 | 无请求体要求；删除当前 token 对应会话，返回 `{ ok: true }` |
-| GET | `/me` | 当前用户 | `{ id, name, accountType, avatarUrl }` |
+| GET | `/me` | 当前用户 | 游客收到 ISO 格式的 `guestUpgradeDeadline`。正式账号收到 `emailVerified`，需绑定时收到 `emailBindingDeadline`，到期未绑时收到 `gameRestricted: true` |
 | GET | `/me/active` | 当前用户 | `{ match: { id, mode } \| null }`；查找内存中进行中的比赛 |
 | POST | `/me/name` | 当前用户 | `{ name }` → 更新后的用户；账号用户的登录名也同步改变 |
+| POST | `/me/email-code` | 当前未绑邮箱的玩家 | `{ email }` → `{ retryAfter }`，HTTP 200 |
+| POST | `/me/email` | 当前未绑邮箱的正式账号 | `{ email, code }` → 绑定邮箱后的用户，HTTP 200 |
+| POST | `/me/password` | 宽限期内的已有游客 | `{ name, password, email, code }` → 原玩家 UUID 对应的正式账号，HTTP 200。当前会话继续有效 |
 | POST | `/me/avatar` | 当前用户 | multipart 单个文件字段 `avatar` → `{ avatarUrl }` |
 | GET | `/me/history` | 当前用户 | 最近 50 场，按创建时间倒序：`[{ id, mode, difficulty, status, created_at, score, correct }]` |
 | GET | `/users/:id/avatar` | 公开 | 当前头像，`image/webp` |
@@ -33,13 +38,15 @@
 | GET | `/guessing-activity` | 公开 | `{ players }`，已开局且未结束的参赛人数，单人局计一人，多人局按参赛者人数计算，响应不缓存 |
 | GET | `/leaderboards` | 公开 | 已发布的 Infinity 个人最佳成绩；查询和返回值见下文 |
 
-创建游客、注册新账号、改名和投稿别名命中违禁词时，返回 HTTP 400 和 `BLOCKED_TEXT`。被拦截的投稿不占用当日名额。
+注册新账号、游客转正、改名和投稿别名命中违禁词时，返回 HTTP 400 和 `BLOCKED_TEXT`。被拦截的投稿不占用当日名额。
 
-`name` 去首尾空白后为 1～24 字符；登录名还会做 NFKC 规范化并忽略大小写。密码为 8～128 字符，不会自动去空白。登录密码以加盐 scrypt 保存；会话默认有效 30 天，服务器只保存 token 哈希。`accountType` 为 `guest` 或 `account`，`avatarUrl` 可为空。游客昵称不唯一，游客身份没有密码找回机制；目前没有重设密码或第三方登录接口。账号改名遇到已注册登录名返回 409。
+`name` 去首尾空白后为 1～24 字符；登录名还会做 NFKC 规范化并忽略大小写。密码为 8～128 字符，不会自动去空白。登录密码以加盐 scrypt 保存；会话默认有效 30 天，服务器只保存 token 哈希。`accountType` 为 `guest` 或 `account`，`avatarUrl` 可为空。账号改名或游客转正遇到已注册登录名返回 409。旧游客入口已移除，宽限期结束后旧游客会话也会失效。
 
 头像只接受单帧 PNG/JPEG/WebP，最大 3MiB、解码最大 1600 万像素；服务端自动旋转、居中裁为 256×256 WebP 并移除原始元数据。URL 带版本参数。头像和公开背景返回 `Cache-Control: public, max-age=86400`。
 
-HTTP 按 IP 限流：全部 `/api` 每分钟 240 次，游客创建每小时 10 次，登录每 15 分钟 20 次，头像上传每分钟 6 次；专属限流与总限流同时适用。
+邮箱忽略大小写，每个邮箱只能绑定一个 UUID。验证码为六位数字，在对应用途和账号中使用一次，10 分钟有效。既有账号绑定宽限期届满后，游戏操作返回 HTTP 403 和 `EMAIL_BIND_REQUIRED`，绑定邮箱后恢复游戏权限。
+
+HTTP 按 IP 限流：全部 `/api` 每分钟 240 次，登录每 15 分钟 20 次，验证码请求每 15 分钟 30 次，邮箱验证提交每 15 分钟 40 次，头像上传每分钟 6 次；专属限流与总限流同时适用。
 
 ## 开局参数 GameOptions
 
@@ -89,7 +96,9 @@ Infinity 会在开局时抽取当前全部可用歌曲，每个 `song_id` 随机
 
 非主线曲绘第一条提示为包含首次收录版本的连续 2～3 个真实版本范围，格式如 `非主线 · v3.4.0–v3.5.0`；已删除时另起一行显示“已删除”。愚人节曲绘的第一条提示内容固定为“愚人节曲目/特殊曲绘”。同曲不同变体分别分类，已解锁提示会持久保存。
 
-`requestId` 是客户端生成的 UUID；猜测的 `answer` 去首尾空白后为 1～200 字符，和 `songId` 必须且只能提供一个。自由文本按 NFKC、去首尾空白、转小写、连续空白归一为单个空格，与开局时曲名/别名快照精确比较，不做模糊匹配。未知自由文本会记为错误作答；不存在或未启用的 `songId` 返回 400。
+`requestId` 是客户端生成的 UUID。猜测的 `answer` 去首尾空白后为 1～200 字符，和 `songId` 必须且只能提供一个。自由文本经过 NFKC、移除所有空白并转小写后，与同样处理的曲名或别名精确比较。输入 `anotherme` 可以匹配 `Another Me`。未知自由文本会记为错误作答。不存在或未启用的 `songId` 返回 400。
+
+绑定管理员账号在答题中提交 `//god` 会收到带 `command: "god"` 的成功响应。这次提交只开启模式。该玩家在本局的后续作答均判正确，本人的对局快照带有 `godMode: true`。
 
 答题仅接受 `playing`、当前题、`startsAt <= 收到请求时间 < deadline`、本人尚未完成的状态。单人开启 HP 时还要求仍有血量；多人允许死亡期间继续答题。错误可继续尝试，正确后该题锁定。`players[].answered` 表示本题已经完成，多人跳过也记为完成，不表示已经尝试过。
 
@@ -217,7 +226,7 @@ GET /api/leaderboards?difficulty=at&healthCapacity=20&roundSeconds=30
 
 | 方法 | 路径 | 请求 / 响应与权限 |
 |---|---|---|
-| GET | `/rooms` | `RoomDirectoryEntry[]`，列出公开和私密房间。各条目包含独立 UUID、房主、难度、人数和进度状态 |
+| GET | `/rooms` | 公开。返回 `RoomDirectoryEntry[]`，列出公开和私密房间。私密房间码仅对当前成员可见 |
 | POST | `/rooms` | `RoomOptions` → `RoomView`，创建者成为房主，默认私密且未准备 |
 | POST | `/rooms/:code/join` | → `RoomView`；加入未开局且未满房间，重复加入本房间直接返回快照 |
 | POST | `/rooms/listed/:id/join` | 通过目录 UUID 加入未开局且未满的公开房间。私密房间返回 403 |

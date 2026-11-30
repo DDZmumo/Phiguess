@@ -4,7 +4,9 @@ import { NestFactory } from '@nestjs/core';
 import { defer, finalize } from 'rxjs';
 import { AppModule, configureApp } from './app';
 import { configuration } from './config';
+import { Db } from './db';
 import { GamesService } from './games';
+import { scheduleGuestRetirement } from './guest-retirement';
 import { RealtimeGateway } from './realtime';
 import { RoomsService } from './rooms';
 
@@ -30,8 +32,8 @@ class RestartRequests implements NestInterceptor {
   }
 }
 
-export async function startServer(aliasModerators:ReadonlySet<string>=new Set()) {
-  const app=await NestFactory.create(AppModule.withAliasModerators(aliasModerators),{bodyParser:false});
+export async function startServer(gameAdmins:ReadonlySet<string>=new Set()) {
+  const app=await NestFactory.create(AppModule.withGameAdmins(gameAdmins),{bodyParser:false});
   configureApp(app);
   const games=app.get(GamesService),rooms=app.get(RoomsService),gateway=app.get(RealtimeGateway);
   const requests=new RestartRequests();
@@ -40,6 +42,10 @@ export async function startServer(aliasModerators:ReadonlySet<string>=new Set())
   try{
     await app.listen(configuration().PORT,'0.0.0.0');
     rooms.resumeRestart(await games.resumeRestart());
+    const {rows}=await app.get(Db).query<{id:string;name:string;until:Date|null}>(`SELECT id,name,suspended_until AS "until"
+      FROM users WHERE deleted_at IS NULL AND suspended
+        AND (suspended_until IS NULL OR suspended_until>statement_timestamp())`);
+    for(const player of rows)await rooms.enforcePlayerBan(player,player.until);
     gateway.pauseSubscriptions(false);
     requests.resume();
   }catch(error){
@@ -63,7 +69,8 @@ export async function startServer(aliasModerators:ReadonlySet<string>=new Set())
 
 async function main(){
   const server=await startServer();
-  const stop=()=>void server.shutdown().catch(error=>{console.error(error);process.exitCode=1;});
+  const stopGuestRetirement=scheduleGuestRetirement(server.app.get(Db));
+  const stop=()=>void stopGuestRetirement().then(server.shutdown).catch(error=>{console.error(error);process.exitCode=1;});
   process.on('SIGTERM',stop);
   process.on('SIGINT',stop);
 }

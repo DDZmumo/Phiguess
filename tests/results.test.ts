@@ -9,7 +9,7 @@ import {Test} from '@nestjs/testing';
 import type {INestApplication} from '@nestjs/common';
 import {AppModule,configureApp} from '../apps/server/src/app';
 import {Db} from '../apps/server/src/db';
-import {AuthService} from '../apps/server/src/auth';
+import {seedLegacyGuest} from './fixtures/legacy-guest';
 import {GamesService} from '../apps/server/src/games';
 import {migrate} from '../tools/migrate';
 
@@ -19,7 +19,7 @@ test('result rows, statistics and protected artwork use actual played rounds',{t
  const db=new Db();let app:INestApplication|undefined;
  try{
   await migrate(db);const module=await Test.createTestingModule({imports:[AppModule]}).compile();app=module.createNestApplication({logger:false,bodyParser:false});configureApp(app);await app.listen(0,'127.0.0.1');
-  const auth=app.get(AuthService),games=app.get(GamesService),base=await app.getUrl();const alice=await auth.createGuest('Result A'),bob=await auth.createGuest('Result B'),outsider=await auth.createGuest('Outside');
+  const games=app.get(GamesService),base=await app.getUrl();const alice=await seedLegacyGuest(db,'Result A'),bob=await seedLegacyGuest(db,'Result B'),outsider=await seedLegacyGuest(db,'Outside');
   const id=randomUUID();await db.query("INSERT INTO matches(id,mode,difficulty,status,rules_version,health_enabled,health_capacity,round_count,round_seconds) VALUES($1,'room','hd','finished','v2-timed',true,20,5,30)",[id]);
   for(const p of [alice,bob])await db.query('INSERT INTO match_players(match_id,user_id,score,correct,health) VALUES($1,$2,$3,$4,12)',[id,p.user.id,p===alice?1234:0,p===alice?1:0]);
   const directory=process.env.ASSET_DIR!;await mkdir(directory,{recursive:true});

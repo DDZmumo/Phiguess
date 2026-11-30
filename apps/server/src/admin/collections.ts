@@ -1,7 +1,7 @@
 import {Router,type Request} from 'express';
 import {pipeline} from 'node:stream/promises';
 import {z} from 'zod';
-import {GuestInput,LoginInput,INFINITY_ROUNDS,UUID} from '../../../../packages/contracts/src';
+import {PlayerNameInput,LoginInput,INFINITY_ROUNDS,UUID} from '../../../../packages/contracts/src';
 import {toSimplifiedChinese} from '../../../../packages/game-core/src/simplified-chinese';
 import {expandChineseAliases} from '../../../../tools/alias-data';
 import {refreshAliases} from '../../../../tools/sync-aliases';
@@ -10,15 +10,16 @@ import {AuthService} from '../auth';
 import {Db} from '../db';
 import {MediaService} from '../media';
 import {LibraryService} from '../library';
-import {BanDuration,banExpiresAt} from '../moderation-duration';
-import {AdminError} from './control';
+import {BanDuration} from '../moderation-duration';
+import {removePlayers} from '../player-removal';
+import {AdminError,type Control} from './control';
 import {syncViaWorker} from './sync-worker';
 
 const PAGE_SIZES=[10,24,50,100];
 const playerSuspended="(u.suspended AND (u.suspended_until IS NULL OR u.suspended_until>statement_timestamp()))";
 const search=z.object({q:z.string().max(120).default(''),page:z.coerce.number().int().min(1).max(100000).default(1),filter:z.string().max(30).default(''),
   size:z.coerce.number().int().refine(n=>PAGE_SIZES.includes(n),'Unsupported page size').default(24),chapter:z.string().max(120).default('')});
-export function managementCollections(db:Db){
+export function managementCollections(db:Db,control:Control){
   const router=Router(),auth=new AuthService(db),media=new MediaService(db),library=new LibraryService(db);
   // Chapters come from the player-facing library so the admin groups songs exactly like the in-game collection.
   async function chapterSongs(chapter:string){
@@ -46,7 +47,7 @@ export function managementCollections(db:Db){
     res.json(chapters.map(({id,name,group,count})=>({id,name,group,count})));
   });
   router.get('/players',async(req,res)=>res.json(await page(req,`
-    SELECT u.id,u.name,u.login_name IS NULL AS guest,${playerSuspended} AS suspended,u.suspended_until,u.created_at,
+    SELECT u.id,u.name,u.email,u.login_name IS NULL AS guest,${playerSuspended} AS suspended,u.suspended_until,u.created_at,
       (SELECT count(*)::int FROM match_players p WHERE p.user_id=u.id) AS games,
       (SELECT count(*)::int FROM sessions s WHERE s.user_id=u.id AND s.expires_at>now()) AS sessions
     FROM users u WHERE u.deleted_at IS NULL AND (strpos(lower(u.name),lower($1))>0 OR strpos(u.id::text,lower($1))>0)
@@ -54,34 +55,23 @@ export function managementCollections(db:Db){
     ORDER BY u.created_at DESC,u.id`)));
   // Every account under an active ban, for the ban list on the players tab.
   router.get('/player-bans',async(_req,res)=>res.json((await db.query(`
-    SELECT u.id,u.name,u.login_name IS NULL AS guest,u.suspended_until AS "expiresAt",u.created_at AS "createdAt",
+    SELECT u.id,u.name,u.email,u.login_name IS NULL AS guest,u.suspended_until AS "expiresAt",u.created_at AS "createdAt",
       (SELECT count(*)::int FROM match_players p WHERE p.user_id=u.id) AS games
     FROM users u WHERE u.deleted_at IS NULL AND ${playerSuspended}
     ORDER BY u.suspended_until DESC NULLS FIRST,u.name,u.id`)).rows));
   router.post('/players/:id',async(req,res)=>{
-    const id=UUID.parse(req.params.id),input=z.union([GuestInput,z.object({suspended:z.literal(true),duration:BanDuration.default('permanent')}).strict(),z.object({suspended:z.literal(false)}).strict(),
+    const id=UUID.parse(req.params.id),input=z.union([PlayerNameInput,z.object({suspended:z.literal(true),duration:BanDuration.default('permanent')}).strict(),z.object({suspended:z.literal(false)}).strict(),
       z.object({password:LoginInput.shape.password}).strict(),z.object({action:z.literal('delete'),expectedName:z.string()}).strict()]).parse(req.body);
     if('name' in input){
-      const {name}=GuestInput.parse({name:input.name.normalize('NFKC')});
+      const {name}=PlayerNameInput.parse({name:input.name.normalize('NFKC')});
       if(!await auth.rename(id,name))throw new AdminError(404,'玩家不存在');
     }else if('password' in input)await auth.resetPassword(id,input.password);
-    else if('action' in input)await db.transaction(async sql=>{
-      const removed=await sql.query(`UPDATE users SET name='已注销玩家',login_name=NULL,password_hash=NULL,
-        avatar_key=NULL,suspended=true,suspended_until=NULL,deleted_at=now() WHERE id=$1 AND name=$2 AND deleted_at IS NULL RETURNING id`,[id,input.expectedName]);
-      if(!removed.rows.length)throw new AdminError(409,'玩家已变化，请刷新后重试');
-      await sql.query('DELETE FROM sessions WHERE user_id=$1',[id]);
-      await sql.query('UPDATE match_players SET result_published=false,leaderboard_deleted=true WHERE user_id=$1',[id]);
-      await sql.query(`DELETE FROM users u WHERE u.id=$1 AND u.deleted_at IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM match_players WHERE user_id=u.id)
-        AND NOT EXISTS (SELECT 1 FROM daily_attempts WHERE user_id=u.id)
-        AND NOT EXISTS (SELECT 1 FROM alias_proposals WHERE author_id=u.id)
-        AND NOT EXISTS (SELECT 1 FROM alias_votes WHERE voter_id=u.id)`,[id]);
-    });
-    else await db.transaction(async sql=>{
-      const until=input.suspended?await banExpiresAt(sql,input.duration):null;
-      if(!(await sql.query('UPDATE users SET suspended=$2,suspended_until=$3 WHERE id=$1 AND deleted_at IS NULL RETURNING id',[id,input.suspended,until])).rows.length)throw new AdminError(404,'玩家不存在');
-      if(input.suspended)await sql.query('DELETE FROM sessions WHERE user_id=$1',[id]);
-    });
+    else if('action' in input){
+      if(!await db.transaction(sql=>removePlayers(sql,'id=$1 AND name=$2',[id,input.expectedName]))){
+        throw new AdminError(409,'玩家已变化，请刷新后重试');
+      }
+    }
+    else await control.setPlayerSuspension(id,input.suspended?input.duration:null);
     res.json({ok:true});
   });
 

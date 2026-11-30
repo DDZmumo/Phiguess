@@ -24,7 +24,7 @@
 
 ### OSS 素材源站
 
-生产构建在 `--base=https://cdn.phiguess.cn/` 之外设置 `PHIGUESS_STATIC_MEDIA_BASE=https://static.phiguess.cn/`。音频、教程图片、固定教程 SVG 和特效资源通过该域名从杭州私有 OSS Bucket 回源。更新素材时，先更新 OSS 对象，再发布引用该素材的网页，覆盖原文件名时刷新对应 CDN 缓存。
+`static.phiguess.cn` 从杭州私有 OSS Bucket 回源音频、教程图片、固定教程 SVG 和特效资源。正式前端的 JS、CSS 和字体也使用该 Bucket，统一放在 `web/` 前缀下。更新素材时先更新 OSS 对象，再发布引用该素材的网页。覆盖原文件名时刷新对应 CDN 缓存。
 
 已发布的公开曲绘也使用这个 Bucket，对象路径与 `/api/showcase/<曲绘 UUID>/image` 一致，内容类型为 `image/webp`。Bucket 保持私有，CDN 回源角色对 `api/showcase/*` 有读取权限。同步时以当前 `MediaService.stream('showcase')` 允许访问的公开预览为准。上传后核对 CDN 上的对象，再更新 `/etc/phiguess-media/public-oss/*.map`。每条记录写成 `"请求键" "/OSS 对象路径";`，公开曲绘的请求键为曲绘 UUID，教程和音频等素材的请求键为请求路径。正式站和 `cdn.phiguess.cn` 仅重定向清单内的 GET 和 HEAD 请求。曲库发布后同步清单，移除已下架的对象并刷新对应缓存。升级时将 `deploy/phiguess-public-oss.redirect` 与两个 Nginx 配置一并安装，执行 `nginx -t` 后重新加载。
 
@@ -32,12 +32,16 @@
 
 两个新域名使用同一张 SAN HTTPS 证书，CDN 控制面保存证书副本。切到 CDN CNAME 后使用 DNS 验证续证，将新证书同步到两个域名，并核对线上到期时间。
 
-使用同一版本的正式站和测试站共用 CDN 根路径下的静态文件、开屏曲绘和固定教程图。正式后端停服时，CDN 可从 `/opt/phiguess-cdn-public/current` 提供已核对两边一致的公开曲绘与教程图。曲库或教程生成算法变化时应同步更新这份公开素材快照。
+正式站和测试站可共用开屏曲绘和固定教程图。正式后端停服时，CDN 可从 `/opt/phiguess-cdn-public/current` 提供已核对两边一致的公开曲绘与教程图。曲库或教程生成算法变化时应同步更新这份公开素材快照。
 
-生产前端使用以下构建命令。先上传带哈希的 `assets/` 并验证 CDN，再替换主站 `index.html`。前端构建文件仍由杭州 ECS 回源，素材按上面的 OSS 配置分发。
+生产前端使用以下构建命令。将生成的 JS、CSS 和字体上传到 OSS 的 `web/assets/`，将公开字体分别上传到 `web/fonts/` 和 `web/library/fonts/`，并为 CDN 回源角色授予 `web/*` 的读取权限。验证 CDN 提供正确的文件后，再替换主站 `index.html`。`PHIGUESS_PUBLIC_ASSET_BASE` 指定公开曲绘等资源使用的 CDN。
+
+旧版前端链接的映射位于 `/etc/phiguess-media/public-oss/web.map`。`/assets/` 文件用文件名作请求键，例如 `"index-xxxx.js" "/web/assets/index-xxxx.js";`。`/fonts/` 和 `/library/fonts/` 文件保留带斜杠的完整请求路径作请求键。
 
 ```sh
-PHIGUESS_STATIC_MEDIA_BASE=https://static.phiguess.cn/ npm run build --workspace apps/web -- --base=https://cdn.phiguess.cn/
+PHIGUESS_PUBLIC_ASSET_BASE=https://cdn.phiguess.cn/ \
+PHIGUESS_STATIC_MEDIA_BASE=https://static.phiguess.cn/ \
+  npm run build --workspace apps/web -- --base=https://static.phiguess.cn/web/
 ```
 
 源站配置见 [phiguess.cdn-origin.conf](../deploy/phiguess.cdn-origin.conf)。源站的 Let’s Encrypt 证书由现有 Certbot 定时器续期。源站续期完成后，将新证书和私钥同步至阿里云 CDN 的 HTTPS 配置，并验证节点呈现的新到期日期。[阿里云 HTTPS 证书配置](https://help.aliyun.com/zh/cdn/user-guide/faq-about-https/)
@@ -46,7 +50,7 @@ PHIGUESS_STATIC_MEDIA_BASE=https://static.phiguess.cn/ npm run build --workspace
 
 `test.phiguess.cn` 由 `phiguess-test.service` 运行，目录是 `/opt/phiguess-test`，Nginx 通过本机 3001 端口访问后端。数据库 `phiguess_test_site` 初始化时只复制曲库与曲绘索引。测试站使用独立的账号、头像、对局和生成目录，曲绘素材从杭州源站只读共享。
 
-和正式站使用同一版本时，测试前端也用 CDN 根路径构建。将 `PHIGUESS_AVATAR_CDN_BASE` 设为测试头像基址，构建时仅在测试站的 `index.html` 添加头像配置。确定两份构建的 `assets/` 文件相同后，上传一次前端静态文件。
+测试前端使用 `cdn.phiguess.cn` 根路径构建。将 `PHIGUESS_AVATAR_CDN_BASE` 设为测试头像基址，按测试站的构建产物上传前端静态文件。
 
 ```sh
 PHIGUESS_AVATAR_CDN_BASE=https://cdn.phiguess.cn/test/ npm run build --workspace apps/web -- --base=https://cdn.phiguess.cn/
@@ -55,6 +59,23 @@ PHIGUESS_AVATAR_CDN_BASE=https://cdn.phiguess.cn/test/ npm run build --workspace
 杭州源站的 CDN 配置引入 `/opt/phiguess-test/release/cdn-routes.conf`，为测试头像及旧测试构建提供 `/test/` 路径。测试站的结算和实时题图请求直接发往 `test.phiguess.cn`。
 
 ## 计划内重启
+
+关闭游客登录的数据库迁移会记录 72 小时后的统一截止时间。已有游客可在期限内通过当前会话设置密码，转正保留原玩家 UUID。到期后管理进程自动清理未转正的账号和会话，独立运行游戏后端时由游戏进程执行。运行期间遇到暂时的数据库故障会自动重试，重启后沿用原截止时间。
+
+### 邮箱验证码
+
+使用已验证的阿里云邮件推送触发型发信地址。在游戏服务私有的 `EnvironmentFile` 配置 `PHIGUESS_MAIL_SENDER`、`PHIGUESS_MAIL_SMTP_PASSWORD` 和随机生成的 `PHIGUESS_EMAIL_CODE_SECRET`，其中验证码密钥至少 32 字节。验证码邮件同时包含 HTML 和纯文本内容。随服务部署 `apps/server/assets/mail-wordmark.png`，邮件使用与开屏页相同的 Aldrich 字标。
+
+杭州主服将两个 `deploy/phiguess-mail-proxy.*` 单元安装到 `/etc/systemd/system/`，启用 `phiguess-mail-proxy.socket`，并设置 `PHIGUESS_MAIL_LOOPBACK=1`。中继只监听 `127.0.0.1:1465`，邮件客户端直接校验 `smtpdm.aliyun.com` 的 TLS 证书。
+
+后端迁移 `027_account_email_verification.sql` 创建邮箱绑定记录和宽限期设置。在邮件连接和新前端验证通过后执行一次以下 SQL，开始计算既有账号的统一 24 小时期限。
+
+```sql
+UPDATE account_email_requirement
+SET deadline = statement_timestamp() + interval '24 hours'
+WHERE singleton AND deadline IS NULL
+RETURNING deadline;
+```
 
 ### 管理后台
 

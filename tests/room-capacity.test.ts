@@ -19,7 +19,7 @@ test('room capacity is an optional integer from two through eight, isolated from
 
 test('room capacity broadcasts, enforces joins and preserves current members',async()=>{
  const events=new Events(),broadcasts:any[]=[];events.on('room',view=>broadcasts.push(view));
- const rooms=new RoomsService({} as GamesService,events),host={id:randomUUID(),name:'Host'},guest={id:randomUUID(),name:'Guest'},third={id:randomUUID(),name:'Third'};
+ const rooms=new RoomsService({assertPlayerNotSuspended:()=>{}} as unknown as GamesService,events),host={id:randomUUID(),name:'Host'},guest={id:randomUUID(),name:'Guest'},third={id:randomUUID(),name:'Third'};
  try{
   const room=await rooms.create(host,RoomOptions.parse({maxPlayers:2}));
   await rooms.join(room.code,guest);

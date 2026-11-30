@@ -66,8 +66,32 @@ export function App() {
     if(!size.keyboard){stageWindow.current?.scrollTo(0,0);return;}
     document.activeElement?.scrollIntoView({block:'nearest',inline:'nearest'});
   },[size.keyboard,size.visibleHeight,route]);
-  useEffect(()=>{if(route==='/difficulty/room'||(!MULTIPLAYER_ENABLED&&(route==='/rooms'||route.startsWith('/room/'))))go('/account');else if(route!=='/'&&!session&&route!=='/account'&&route!=='/account/aliases'&&route!=='/tutorial')go('/account');},[route,session]);
-  useEffect(()=>{if(session)void api<NonNullable<typeof session>['user']>('me').then(user=>{const current=useStore.getState().session;if(current?.token===session.token)useStore.getState().setSession({...current,user});}).catch(()=>{});},[session?.token]);
+  useEffect(()=>{
+    if(route==='/difficulty/room'||!MULTIPLAYER_ENABLED&&(screen==='rooms'||screen==='room'))go('/account');
+    else if(!session&&screen!=='title'&&screen!=='account'&&screen!=='rooms')go('/account');
+  },[route,screen,session]);
+  useEffect(()=>{
+    if(session?.user.gameRestricted&&['play','difficulty','room','tutorial'].includes(screen))go('/account');
+  },[screen,session?.user.gameRestricted]);
+  const sessionToken=session?.token;
+  useEffect(()=>{
+    if(!sessionToken)return;
+    const controller=new AbortController();
+    const refresh=()=>void api<NonNullable<typeof session>['user']>('me','GET',undefined,controller.signal).then(user=>{
+      const current=useStore.getState().session;
+      if(controller.signal.aborted||current?.token!==sessionToken)return;
+      if(current.user.accountType==='account'&&user.accountType==='guest')return;
+      if(current.user.emailVerified&&!user.emailVerified)return;
+      useStore.getState().setSession({...current,user});
+    }).catch(()=>{});
+    const refreshAccount=()=>{
+      const user=useStore.getState().session?.user;
+      if(user&&!user.emailVerified)refresh();
+    };
+    refresh();
+    window.addEventListener('focus',refreshAccount);
+    return()=>{controller.abort();window.removeEventListener('focus',refreshAccount);};
+  },[sessionToken]);
   const menuMusic=screen==='account'||screen==='room'||screen==='rooms';
   useEffect(()=>{
     if(!menuMusic){setMenuMusicActive(false);return;}
@@ -87,7 +111,7 @@ export function App() {
       <div className="stage" style={{width:size.width/size.scale,height:size.height/size.scale,transform:`scale(${size.scale})`}}>
         <FadeScene scene={screen}>
           {screen!=='title'&&screen!=='difficulty'&&<><div className="ambient-background" style={{opacity:brightness}}/><Mesh/></>}
-          {screen==='tutorial'?<Tutorial onComplete={finishTutorial}/>:screen==='title'?<Title/>:screen==='difficulty'&&session?<DifficultySelect/>:screen==='play'&&session?<Game key={parts[2]} id={parts[2]}/>:screen==='room'&&MULTIPLAYER_ENABLED&&session?<Room key={`${parts[2]}:${session.user.id}`} code={parts[2]}/>:screen==='rooms'&&MULTIPLAYER_ENABLED&&session?<RoomDirectory key={session.user.id}/>:screen==='results'&&session?<Results key={parts[2]} id={parts[2]}/>:<Hub route={route}/>}
+          {screen==='tutorial'&&session&&!session.user.gameRestricted?<Tutorial onComplete={finishTutorial}/>:screen==='title'?<Title/>:screen==='difficulty'&&session?<DifficultySelect/>:screen==='play'&&session?<Game key={parts[2]} id={parts[2]}/>:screen==='room'&&MULTIPLAYER_ENABLED&&session?<Room key={`${parts[2]}:${session.user.id}`} code={parts[2]}/>:screen==='rooms'&&MULTIPLAYER_ENABLED?<RoomDirectory key={session?.user.id??'public'}/>:screen==='results'&&session?<Results key={parts[2]} id={parts[2]}/>:<Hub route={route} guestReminderEnabled={!mobilePortrait}/>}
         {import.meta.env.VITE_DEMO_CATALOG==='true'&&<div className="demo-label">本地演示 · 合成题图</div>}
         {!mobile&&<button className="fullscreen" aria-label="切换全屏" onClick={()=>{
           if(!document.fullscreenElement&&typeof document.documentElement.requestFullscreen!=='function'){setFullscreenError('当前浏览器不支持全屏');return;}

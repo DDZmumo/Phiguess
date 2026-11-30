@@ -69,6 +69,7 @@
 .game-player-header .player-chip{position:relative;top:auto;right:auto;flex:none}
 .game-score{display:flex;align-items:center;gap:12px;color:#fff;font:400 13px/1 Saira,sans-serif;letter-spacing:1px;white-space:nowrap}
 .game-score b{font:400 23px/1 Saira,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:0}
+.game-god-mode{flex:none;color:#ffdf9d;background:#17100ce0;border:1px solid #ab804c;padding:5px 8px;font-size:12px;white-space:nowrap}
 @media(max-aspect-ratio:1/1){
   .game-player-header{top:100px;right:16px;gap:20px}
   .game-screen{--art-left:100px;--art-width:670px;--art-top:485px;--art-height:390px;--answer-top:925px;--answer-height:65px;--hints-top:1045px;--hints-height:110px}

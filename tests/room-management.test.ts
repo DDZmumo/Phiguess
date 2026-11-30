@@ -8,6 +8,8 @@ import {io,type Socket} from 'socket.io-client';
 import {AppModule,configureApp} from '../apps/server/src/app';
 import {Db} from '../apps/server/src/db';
 import {AuthService} from '../apps/server/src/auth';
+import {seedLegacyGuest} from './fixtures/legacy-guest';
+import {seedRegisteredPlayer} from './fixtures/registered-player';
 import {GamesService} from '../apps/server/src/games';
 import {RoomsService} from '../apps/server/src/rooms';
 import {Events} from '../apps/server/src/events';
@@ -26,7 +28,7 @@ test('room moderation, ownership and song scopes',{timeout:90000},async t=>{
    }
   }
   const module=await Test.createTestingModule({imports:[AppModule]}).compile();app=module.createNestApplication({logger:false,bodyParser:false});configureApp(app);await app.listen(0,'127.0.0.1');const base=await app.getUrl(),auth=app.get(AuthService),games=app.get(GamesService),rooms=app.get(RoomsService),events=app.get(Events);
-  async function setup(){const users=await Promise.all(['Host','Guest','Third','Outsider'].map(name=>auth.createGuest(name))),room=await rooms.create(users[0]!.user,RoomOptions.parse({difficulty:'hd',rounds:1,healthCapacity:20}));await rooms.join(room.code,users[1]!.user);await rooms.join(room.code,users[2]!.user);return {users,code:room.code};}
+  async function setup(){const users=await Promise.all(['Host','Guest','Third','Outsider'].map(name=>seedLegacyGuest(db,name))),room=await rooms.create(users[0]!.user,RoomOptions.parse({difficulty:'hd',rounds:1,healthCapacity:20}));await rooms.join(room.code,users[1]!.user);await rooms.join(room.code,users[2]!.user);return {users,code:room.code};}
   async function post(code:string,action:string,token:string,userId:string,extra={}){const response=await fetch(base+`/api/rooms/${code}/${action}`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({userId,...extra})});return {status:response.status,body:await response.json() as any};}
   async function connect(token:string,code:string){const socket=io(base,{auth:{token},transports:['websocket'],reconnection:false});sockets.push(socket);await new Promise<void>((resolve,reject)=>{socket.once('connect',()=>resolve());socket.once('connect_error',reject);});assert.equal((await socket.timeout(3000).emitWithAck('room:subscribe',{code})).ok,true);return socket;}
   async function request(path:string,token?:string,body?:unknown){
@@ -34,7 +36,7 @@ test('room moderation, ownership and song scopes',{timeout:90000},async t=>{
    return {status:res.status,body:await res.json() as any};
   }
   await t.test('room directory lists private rooms safely and checks visibility again when joining',async()=>{
-   const [host,guest,other]=await Promise.all(['Directory Host','Directory Guest','Directory Observer'].map(name=>auth.createGuest(name)));
+   const [host,guest,other]=await Promise.all(['Directory Host','Directory Guest','Directory Observer'].map(name=>seedLegacyGuest(db,name)));
    const created=await rooms.create(host!.user,RoomOptions.parse({difficulty:'hd',rounds:1,maxPlayers:2})),code=created.code;
    const directory=async()=>{
     const {status,body}=await request('rooms',other!.token);assert.equal(status,200);
@@ -43,7 +45,9 @@ test('room moderation, ownership and song scopes',{timeout:90000},async t=>{
     if(entry.visibility==='private')assert(!JSON.stringify(body).includes(code));else assert.equal(entry.code,code);
     return entry;
    };
-   assert.equal(created.visibility,'private');assert.equal((await request('rooms')).status,401);
+   assert.equal(created.visibility,'private');
+   const publicDirectory=await request('rooms');
+   assert.equal(publicDirectory.status,200);assert(!JSON.stringify(publicDirectory.body).includes(code));
    const listed=await directory();assert.equal(listed.visibility,'private');assert.equal(listed.status,'waiting');assert.equal(listed.playerCount,1);
    assert.equal(listed.roundSeconds,30);assert.equal(listed.healthCapacity,created.options.healthCapacity);assert.equal(listed.code,undefined);
    assert.equal((await request('rooms',host!.token)).body.find((room:RoomDirectoryEntry)=>room.id===listed.id).code,code);
@@ -66,6 +70,7 @@ test('room moderation, ownership and song scopes',{timeout:90000},async t=>{
   });
   await t.test('room chat authorizes members, delivers once and revokes delivery when kicked',async()=>{
    const {users:[host,guest,third,outsider],code}=await setup();
+   await seedRegisteredPlayer(db,'Registered Chat Tester');
    const sender=await auth.login('Registered Chat Tester','fixture-password');await rooms.join(code,sender.user);
    const socket=await connect(guest!.token,code),hostSocket=await connect(host!.token,code);
    const guestEvents:RoomChatEvent[]=[];socket.on('room:chat',event=>guestEvents.push(event));
@@ -128,7 +133,7 @@ test('room moderation, ownership and song scopes',{timeout:90000},async t=>{
    }finally{events.off('room',observe);}
   });
   await t.test('room visibility and bounded chat history survive a checkpoint and old rooms default private',async()=>{
-   const host=await auth.createGuest('Chat checkpoint host');
+   const host=await seedLegacyGuest(db,'Chat checkpoint host');
    const room=await rooms.create(host.user,RoomOptions.parse({}));await rooms.setVisibility(room.code,host.user.id,'public');
    const directory=rooms.directory(host.user.id).find(entry=>entry.host.name===host.user.name)!;
    for(let number=0;number<=ROOM_CHAT_HISTORY_LIMIT;number++){

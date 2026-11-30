@@ -27,7 +27,6 @@ export function RoomDirectory(){
   const [rooms,setRooms]=useState<RoomDirectoryEntry[]|null>(null),[revision,setRevision]=useState(0);
   const [pending,setPending]=useState<string|null>(null),[loadError,setLoadError]=useState(''),[joinError,setJoinError]=useState('');
   useEffect(()=>{
-    if(!token)return;
     const controller=new AbortController();
     let fetching=false;
     const refresh=async()=>{
@@ -84,6 +83,7 @@ export function RoomDirectory(){
         {sorted?.map(room=>{
           const privateRoom=room.visibility==='private',status=roomStatus(room);
           const anotherRoom=inRoom&&!room.joined;
+          const enterable=Boolean(token&&canEnter(room));
           // Private rooms mask the code for non-members, keeping every card the same shape.
           const code=room.code??'******';
           return <article className="room-directory-card" role="listitem" data-visibility={room.visibility} data-difficulty={room.difficulty}
@@ -99,7 +99,7 @@ export function RoomDirectory(){
               <span className="room-directory-visibility">{privateRoom?<Lock size={13}/>:<Globe size={13}/>}{privateRoom?'私密':'公开'}</span>
               {room.joined&&<span className="room-card-joined">你在此房间</span>}
             </div>
-            <div className="room-directory-host"><Avatar user={room.host}/><strong title={room.host.name}>{room.host.name} 的房间</strong></div>
+            <div className="room-directory-host"><Avatar user={room.host}/><strong title={room.host.name}><span className="player-id">{room.host.name}</span> 的房间</strong></div>
             <ul className="room-card-rules" aria-label="房间规则">
               <li>每题 {room.roundSeconds} 秒</li>
               <li>{room.healthCapacity?`${room.healthCapacity} HP`:'无血条'}</li>
@@ -111,7 +111,7 @@ export function RoomDirectory(){
                 <span className="room-card-pips" aria-hidden="true">{Array.from({length:room.maxPlayers},(_,index)=><i key={index} data-filled={index<room.playerCount}/>)}</span>
                 <b>{room.playerCount} / {room.maxPlayers}</b>
               </span>
-              <button type="button" className="slant white" disabled={pending!==null||anotherRoom||!canEnter(room)} onClick={()=>void enter(room)}><span>{pending===room.id?'正在加入…':privateRoom?'仅房间码加入':room.joined?'返回房间':anotherRoom?'已在其他房间':canEnter(room)?'加入房间':status}{canEnter(room)&&!anotherRoom&&pending!==room.id&&<ArrowRight size={18}/>}</span></button>
+              <button type="button" className="slant white" disabled={pending!==null||anotherRoom||!enterable} onClick={()=>void enter(room)}><span>{pending===room.id?'正在加入…':privateRoom?'仅房间码加入':!token&&canEnter(room)?'登录后可加入':room.joined?'返回房间':anotherRoom?'已在其他房间':enterable?'加入房间':status}{enterable&&!anotherRoom&&pending!==room.id&&<ArrowRight size={18}/>}</span></button>
             </div>
           </article>;
         })}

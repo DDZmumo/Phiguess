@@ -8,10 +8,12 @@ import {io,type Socket} from 'socket.io-client';
 import {AppModule,configureApp} from '../apps/server/src/app';
 import {Db} from '../apps/server/src/db';
 import {AuthService} from '../apps/server/src/auth';
+import {seedLegacyGuest} from './fixtures/legacy-guest';
+import {seedRegisteredPlayer} from './fixtures/registered-player';
 import {GamesService} from '../apps/server/src/games';
 import {RoomsService} from '../apps/server/src/rooms';
 import {migrate} from '../tools/migrate';
-import {RoomOptions,type MatchView} from '../packages/contracts/src';
+import {GameOptions,RoomOptions,type MatchView} from '../packages/contracts/src';
 
 test('multiplayer skipping, independent progress, timed survival and revival',{timeout:90000},async t=>{
  const admin=new Db(),databaseUrl=process.env.DATABASE_URL!,schema=`multiplayer_${randomUUID().replaceAll('-','')}`;
@@ -23,10 +25,12 @@ test('multiplayer skipping, independent progress, timed survival and revival',{t
    const song=randomUUID();await db.query('INSERT INTO songs(id,title,chapter,chapter_name,composer) VALUES($1,$2,1,$3,$4)',[song,`Room fixture ${index}`,'Fixture','Composer']);
    for(const difficulty of ['ez','hd','in','at']){const artwork=randomUUID();await db.query('INSERT INTO artworks(id,song_id,version,difficulty,storage_key,mime,bytes,illustrator) VALUES($1,$2,$3,$4,$5,$6,1,$7)',[artwork,song,'room-fixture',difficulty,artwork+'.svg','image/svg+xml','Illustrator']);}
   }
-  const module=await Test.createTestingModule({imports:[AppModule]}).compile();app=module.createNestApplication({logger:false,bodyParser:false});configureApp(app);await app.listen(0,'127.0.0.1');
-  const games=app.get(GamesService),rooms=app.get(RoomsService),auth=app.get(AuthService),base=await app.getUrl();
+  await seedRegisteredPlayer(db,'Game admin fixture','test-game-admin-password');
+  const gameAdmin=await new AuthService(db).login('Game admin fixture','test-game-admin-password');
+  const module=await Test.createTestingModule({imports:[AppModule.withGameAdmins(new Set([gameAdmin.user.id]))]}).compile();app=module.createNestApplication({logger:false,bodyParser:false});configureApp(app);await app.listen(0,'127.0.0.1');
+  const games=app.get(GamesService),rooms=app.get(RoomsService),base=await app.getUrl();
   async function begin(rounds=2,capacity:0|20|50=20,matchSeconds=120){
-   const a=await auth.createGuest('Room A'),b=await auth.createGuest('Room B');
+   const a=await seedLegacyGuest(db,'Room A'),b=await seedLegacyGuest(db,'Room B');
    const room=await rooms.create(a.user,RoomOptions.parse({difficulty:rounds===0?'in':'hd',rounds,roundSeconds:30,healthCapacity:capacity,maxPlayers:2,...(rounds===0?{matchSeconds}:{})}));
    await rooms.join(room.code,b.user);await rooms.ready(room.code,a.user.id,true);await rooms.ready(room.code,b.user.id,true);
    const match=await rooms.start(room.code,a.user.id);clock=match.startsAt+1;return {a,b,match,code:room.code};
@@ -37,6 +41,43 @@ test('multiplayer skipping, independent progress, timed survival and revival',{t
   async function next(id:string,user:string){const state=await games.snapshot(id,user);clock=state.nextAt+1;await games.tick();return games.snapshot(id,user);}
   function connect(socket:Socket){return new Promise<void>((resolve,reject)=>{socket.once('connect',()=>resolve());socket.once('connect_error',reject);});}
   function stateWhen(socket:Socket,predicate:(view:MatchView)=>boolean){return new Promise<MatchView>((resolve,reject)=>{const timer=setTimeout(()=>{socket.off('match:state',listener);reject(new Error('Missing private snapshot'));},5000);const listener=(view:MatchView)=>{if(predicate(view)){clearTimeout(timer);socket.off('match:state',listener);resolve(view);}};socket.on('match:state',listener);});}
+  async function submitText(matchId:string,token:string,round:number,answer:string){
+   const response=await fetch(`${base}/api/matches/${matchId}/guesses`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({round,answer,requestId:randomUUID()})});
+   return {status:response.status,body:await response.json()};
+  }
+  await t.test('the god command applies to this administrator and this match only',async()=>{
+   const userId=gameAdmin.user.id,options=GameOptions.parse({difficulty:'hd',rounds:2,roundSeconds:30,healthCapacity:20});
+   const initial=await games.createSolo(gameAdmin.user,options);
+   clock=initial.startsAt-1;assert.equal((await submitText(initial.id,gameAdmin.token,0,'//god')).status,409);
+   clock=initial.startsAt+1;
+   const enabled=await submitText(initial.id,gameAdmin.token,0,'//god');
+   assert.equal(enabled.status,201);assert.equal(enabled.body.command,'god');
+   assert.equal((await games.snapshot(initial.id,userId)).godMode,true);
+   assert.equal(self(await games.snapshot(initial.id,userId),userId).answered,false);
+   assert.equal((await db.query('SELECT count(*)::int AS n FROM guesses WHERE match_id=$1',[initial.id])).rows[0]!.n,0);
+   assert.equal((await submitText(initial.id,gameAdmin.token,0,'first arbitrary guess')).body.correct,true);
+   const advanced=await next(initial.id,userId);assert.equal(advanced.round,1);assert.equal(advanced.godMode,true);
+   assert.equal((await submitText(initial.id,gameAdmin.token,1,'second arbitrary guess')).body.correct,true);
+   await next(initial.id,userId);
+   const nextMatch=await games.createSolo(gameAdmin.user,options);
+   clock=nextMatch.startsAt+1;
+   assert.equal((await games.snapshot(nextMatch.id,userId)).godMode,undefined);
+   assert.equal((await submitText(nextMatch.id,gameAdmin.token,0,'ordinary arbitrary guess')).body.correct,false);
+   await games.returnFromChallenge(nextMatch.id,userId);
+  });
+  await t.test('god mode applies in both room formats without changing other players answers',async()=>{
+   for(const rounds of [2,0]){
+    const guest=await seedLegacyGuest(db,'Room permission fixture');
+    const room=await games.createRoom([gameAdmin.user,guest.user],RoomOptions.parse({difficulty:rounds?'hd':'in',rounds,roundSeconds:30,healthCapacity:20,...(rounds?{}:{matchSeconds:120})}));
+    clock=room.startsAt+1;
+    const denied=await submitText(room.id,guest.token,0,'//god');assert.equal(denied.status,403);assert.equal(denied.body.code,'GOD_MODE_FORBIDDEN');
+    assert.equal((await submitText(room.id,gameAdmin.token,0,'//god')).body.command,'god');
+    assert.equal((await games.snapshot(room.id,guest.user.id)).godMode,undefined);
+    assert.equal((await submitText(room.id,guest.token,0,'ordinary player arbitrary guess')).body.correct,false);
+    assert.equal((await submitText(room.id,gameAdmin.token,0,'admin arbitrary guess')).body.correct,true);
+    await games.interruptMatch(room.id);
+   }
+  });
   await t.test('room time limits use five choices and remain mandatory after normalization',()=>{
    for(const matchSeconds of [120,180,300,600,1200])assert.equal(RoomOptions.parse({difficulty:'in',rounds:0,matchSeconds}).matchSeconds,matchSeconds);
    for(const matchSeconds of [60,240,'180',0])assert.equal(RoomOptions.safeParse({difficulty:'in',rounds:0,matchSeconds}).success,false);
